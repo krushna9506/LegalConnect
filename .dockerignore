@@ -1,0 +1,16 @@
+node_modules
+client/node_modules
+server/node_modules
+client/dist
+server/data
+server/uploads
+.git
+.github
+.agents
+.env
+.env.*
+*.log
+*.db
+*.db-wal
+*.db-shm
+LegalConnect_Implementation_Plan.md

@@ -1,0 +1,27 @@
+{
+  "name": "legalconnect",
+  "version": "2.0.0",
+  "description": "LegalConnect - Enterprise Legal Practice, Law Firm Project Management & Client Advisory Platform",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "install:all": "cd server && npm install && cd ../client && npm install",
+    "build": "cd client && npm run build",
+    "start": "node server/src/server.js",
+    "dev:server": "cd server && npm run dev",
+    "dev:client": "cd client && npm run dev"
+  },
+  "keywords": [
+    "legal",
+    "legal-tech",
+    "law-firm-management",
+    "webrtc",
+    "sqlite",
+    "react",
+    "express",
+    "socket-io"
+  ],
+  "author": "LegalConnect Team",
+  "license": "ISC"
+}

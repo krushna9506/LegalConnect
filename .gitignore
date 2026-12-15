@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+client/node_modules/
+server/node_modules/
+
+# Build outputs
+client/dist/
+dist/
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+
+# Persistent SQLite Database & Uploaded Files
+server/data/
+server/uploads/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+
+# Logs & OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.vscode/
+.agents/
