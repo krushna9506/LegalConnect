@@ -58,9 +58,9 @@ async function getConversationsForUser(user) {
         `SELECT * FROM conversations
          WHERE (channel_type = 'firm_group' AND firm_id = ?)
             OR (channel_type = 'firm_dm' AND firm_id = ? AND (customer_id = ? OR lawyer_id = ?))
-            OR (channel_type = 'client_lawyer' AND (firm_id = ? OR lawyer_id = ?))
+            OR (channel_type = 'client_lawyer' AND lawyer_id = ?)
          ORDER BY last_message_at DESC`,
-        user.firm_id, user.firm_id, user.id, user.id, user.firm_id, user.id
+        user.firm_id, user.firm_id, user.id, user.id, user.id
       );
     } else {
       // Independent counsel: only external client_lawyer conversations belonging directly to them
@@ -88,18 +88,7 @@ async function getConversationsForUser(user) {
 
 router.get('/', requireAuth, asyncHandler(async (req, res) => {
   if (req.user.role === 'admin') {
-    const allConvs = await db.all('SELECT * FROM conversations ORDER BY last_message_at DESC');
-    const hydrated = [];
-    for (const c of allConvs) {
-      const messages = await db.all('SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at ASC', c.id);
-      hydrated.push({
-        ...c,
-        channel_type: c.channel_type || 'client_lawyer',
-        archived_by: JSON.parse(c.archived_by_json || '[]'),
-        messages
-      });
-    }
-    return res.json({ conversations: hydrated });
+    return res.status(403).json({ error: 'Personal messages and attorney-client chats are strictly confidential.' });
   }
   const conversations = await getConversationsForUser(req.user);
   res.json({ conversations });

@@ -101,8 +101,7 @@ export async function hasAppointmentConnection(userAId, userBId) {
 }
 
 export async function canUserAccessCase(user, caseRow) {
-  if (!user || !caseRow) return false;
-  if (user.role === 'admin') return true;
+  if (!user || !caseRow || user.role === 'admin') return false;
   if (user.role === 'customer') return caseRow.customer_id === user.id;
   if (user.role === 'lawyer') {
     if (caseRow.is_walled) {
@@ -123,8 +122,7 @@ export async function canUserAccessCase(user, caseRow) {
 }
 
 export async function canUserAccessDocument(user, docRow) {
-  if (!user || !docRow) return false;
-  if (user.role === 'admin') return true;
+  if (!user || !docRow || user.role === 'admin') return false;
   if (docRow.owner_id === user.id) return true;
   if (docRow.case_id) {
     const c = await db.get('SELECT * FROM cases WHERE id = ?', docRow.case_id);
@@ -145,8 +143,7 @@ export async function canUserAccessDocument(user, docRow) {
 }
 
 export function canUserAccessPayment(user, paymentRow) {
-  if (!user || !paymentRow) return false;
-  if (user.role === 'admin') return true;
+  if (!user || !paymentRow || user.role === 'admin') return false;
   if (user.role === 'customer') return paymentRow.customer_id === user.id;
   if (user.role === 'lawyer') {
     if (paymentRow.lawyer_id === user.id) return true;

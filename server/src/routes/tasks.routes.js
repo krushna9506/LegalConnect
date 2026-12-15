@@ -34,14 +34,15 @@ function emitTaskUpdated(task) {
 
 router.get('/', requireAuth, asyncHandler(async (req, res) => {
   const user = req.user;
-  const includeDeleted = req.query.include_deleted === 'true' && (user.role === 'admin' || user.role === 'lawyer');
+  if (user.role === 'admin') {
+    return res.status(403).json({ error: 'Private case tasks are confidential.' });
+  }
+  const includeDeleted = req.query.include_deleted === 'true' && user.role === 'lawyer';
   const delCond = includeDeleted ? '' : 'AND deleted_at IS NULL';
   const delCondT = includeDeleted ? '' : 'AND t.deleted_at IS NULL';
 
   let rawRows = [];
-  if (user.role === 'admin') {
-    rawRows = await db.all(`SELECT * FROM tasks WHERE 1=1 ${delCond} ORDER BY created_at DESC`);
-  } else if (user.role === 'lawyer' && user.practice_type === 'firm' && user.firm_id) {
+  if (user.role === 'lawyer' && user.practice_type === 'firm' && user.firm_id) {
     rawRows = await db.all(
       `SELECT * FROM tasks WHERE (firm_id = ? OR created_by_id = ? OR assigned_to_id = ?) ${delCond} ORDER BY created_at DESC`,
       user.firm_id, user.id, user.id
@@ -76,8 +77,8 @@ router.get('/', requireAuth, asyncHandler(async (req, res) => {
 
 router.post('/', requireAuth, asyncHandler(async (req, res) => {
   const user = req.user;
-  if (user.role !== 'customer' && user.role !== 'lawyer' && user.role !== 'admin') {
-    return res.status(403).json({ error: 'Access denied.' });
+  if (user.role !== 'customer' && user.role !== 'lawyer') {
+    return res.status(403).json({ error: 'Only clients and lawyers can manage case tasks.' });
   }
   const { case_id, title, description, priority, assigned_to_id, due_date, status, is_client_visible } = req.body;
   if (!title || !title.trim()) return res.status(400).json({ error: 'Task title is required' });

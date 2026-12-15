@@ -26,7 +26,10 @@ function formatBytes(bytes) {
 
 router.get('/', requireAuth, asyncHandler(async (req, res) => {
   const user = req.user;
-  const includeDeleted = req.query.include_deleted === 'true' && (user.role === 'admin' || user.role === 'lawyer');
+  if (user.role === 'admin') {
+    return res.status(403).json({ error: 'Confidential legal documents cannot be viewed by platform administrators.' });
+  }
+  const includeDeleted = req.query.include_deleted === 'true' && user.role === 'lawyer';
   const allDocs = await db.all(
     includeDeleted
       ? 'SELECT * FROM documents ORDER BY uploaded_at DESC'
@@ -44,6 +47,9 @@ router.get('/', requireAuth, asyncHandler(async (req, res) => {
 
 router.post('/upload', requireAuth, upload.single('file'), asyncHandler(async (req, res) => {
   const user = req.user;
+  if (user.role === 'admin') {
+    return res.status(403).json({ error: 'Platform administrators cannot upload documents into private vaults.' });
+  }
   const file = req.file;
   if (!file) return res.status(400).json({ error: 'No file uploaded' });
 

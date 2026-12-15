@@ -1,6 +1,5 @@
 export function canAccessTask(user, task, hasCaseAccess, action = 'read') {
-  if (!user || !task) return false;
-  if (user.role === 'admin') return true;
+  if (!user || !task || user.role === 'admin') return false;
 
   const isVisibleToClient = Boolean(task.is_client_visible);
   if (task.case_id) {
@@ -23,8 +22,7 @@ export function canAccessTask(user, task, hasCaseAccess, action = 'read') {
 }
 
 export function canAssignTaskTo(user, assignee, assigneeCanAccessCase = true) {
-  if (!user) return false;
-  if (user.role === 'admin') return true;
+  if (!user || user.role === 'admin') return false;
   if (!assignee) return true;
   if (assignee.id === user.id) return user.role === 'customer' || user.role === 'lawyer';
 
@@ -37,12 +35,11 @@ export function canAssignTaskTo(user, assignee, assigneeCanAccessCase = true) {
 }
 
 export function canManageCase(user) {
-  return user?.role === 'lawyer' || user?.role === 'admin';
+  return user?.role === 'lawyer';
 }
 
 export function canAccessConversation(user, conversation) {
-  if (!user || !conversation) return false;
-  if (user.role === 'admin') return true;
+  if (!user || !conversation || user.role === 'admin') return false;
   const channelType = conversation.channel_type || 'client_lawyer';
 
   if (channelType === 'firm_group') {
@@ -58,13 +55,9 @@ export function canAccessConversation(user, conversation) {
       conversation.firm_id === user.firm_id &&
       (conversation.customer_id === user.id || conversation.lawyer_id === user.id);
   }
+  // Personal 1-on-1 client_lawyer chats: strictly participants only (even Firm Admin cannot snoop)
   if (user.role === 'customer') return conversation.customer_id === user.id;
-  if (user.role === 'lawyer') {
-    if (conversation.lawyer_id === user.id) return true;
-    return user.practice_type === 'firm' &&
-      Boolean(user.firm_id) &&
-      conversation.firm_id === user.firm_id;
-  }
+  if (user.role === 'lawyer') return conversation.lawyer_id === user.id;
   return false;
 }
 

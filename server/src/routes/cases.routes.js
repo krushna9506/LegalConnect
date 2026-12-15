@@ -32,15 +32,16 @@ async function hydrateCase(c, user) {
 
 router.get('/', requireAuth, asyncHandler(async (req, res) => {
   const user = req.user;
+  if (user.role === 'admin') {
+    return res.status(403).json({ error: 'Confidential case records of lawyers and clients cannot be viewed by platform administrators.' });
+  }
   const includeArchived = req.query.include_archived !== 'false';
-  const includeDeleted = req.query.include_deleted === 'true' && (user.role === 'admin' || user.role === 'lawyer');
+  const includeDeleted = req.query.include_deleted === 'true' && user.role === 'lawyer';
   const deletedClause = includeDeleted ? '1=1' : 'deleted_at IS NULL';
   const archivedClause = includeArchived ? '1=1' : 'is_archived = 0';
 
   let rows = [];
-  if (user.role === 'admin') {
-    rows = await db.all(`SELECT * FROM cases WHERE ${deletedClause} AND ${archivedClause} ORDER BY created_at DESC`);
-  } else if (user.role === 'customer') {
+  if (user.role === 'customer') {
     rows = await db.all(
       `SELECT * FROM cases WHERE customer_id = ? AND deleted_at IS NULL AND ${archivedClause} ORDER BY created_at DESC`,
       user.id
@@ -73,6 +74,9 @@ router.get('/', requireAuth, asyncHandler(async (req, res) => {
 
 router.post('/', requireAuth, asyncHandler(async (req, res) => {
   const user = req.user;
+  if (user.role === 'admin') {
+    return res.status(403).json({ error: 'Platform administrators cannot create or modify client legal matters.' });
+  }
   if (user.role === 'customer' && !req.body.lawyer_id) {
     return res.status(400).json({ error: 'Select a verified advocate to open a case.' });
   }

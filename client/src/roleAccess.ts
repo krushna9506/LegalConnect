@@ -15,11 +15,10 @@ export function canAccessWorkspace(user: UserRole | null | undefined, workspace:
   if (!user) return false;
 
   if (workspace === 'dashboard') return true;
-  if (user.role === 'admin') return true;
   if (workspace === 'complaints') {
-    return user.role === 'customer' || user.role === 'lawyer';
+    return user.role === 'customer' || user.role === 'lawyer' || user.role === 'admin';
   }
-  if (workspace === 'verifications') return false;
+  if (workspace === 'verifications') return user.role === 'admin';
   if (workspace === 'firm') {
     return user.role === 'lawyer' && user.practice_type === 'firm' && Boolean(user.firm_id);
   }

@@ -8,26 +8,15 @@ import { logAudit } from '../services/audit.js';
 const router = Router();
 
 function isFirmAdmin(user) {
-  return user.role === 'admin' || (user.role === 'lawyer' && user.practice_type === 'firm' && user.firm_role === 'Managing Partner');
+  return user.role === 'lawyer' && user.practice_type === 'firm' && user.firm_role === 'Managing Partner';
 }
 
 router.get('/me', requireAuth, asyncHandler(async (req, res) => {
   const user = req.user;
-  let targetFirmId = user.firm_id;
-
-  if (user.role === 'admin') {
-    if (req.query.firm_id) {
-      targetFirmId = String(req.query.firm_id);
-    } else {
-      const firstFirm = await db.get('SELECT id FROM firms ORDER BY created_at ASC LIMIT 1');
-      targetFirmId = firstFirm?.id || null;
-    }
-    if (!targetFirmId) {
-      return res.json({ firm: null, members: [], cases: [], tasks: [], documents: [], appointments: [], payments: [], clients: [], audit_logs: [] });
-    }
-  } else if (user.role !== 'lawyer' || user.practice_type !== 'firm' || !user.firm_id) {
+  if (user.role !== 'lawyer' || user.practice_type !== 'firm' || !user.firm_id) {
     return res.status(403).json({ error: 'Firm Workspace is restricted to enrolled law firm members.' });
   }
+  const targetFirmId = user.firm_id;
 
   const firm = await getFirmWithMembers(targetFirmId);
   const rawCases = await db.all(
@@ -238,8 +227,8 @@ router.delete('/members/:userId', requireAuth, asyncHandler(async (req, res) => 
 
 router.post('/assign-associate', requireAuth, asyncHandler(async (req, res) => {
   const user = req.user;
-  if (user.role !== 'admin' && (user.role !== 'lawyer' || user.practice_type !== 'firm' || !user.firm_id)) {
-    return res.status(403).json({ error: 'Only law firm members or administrators can assign matters.' });
+  if (user.role !== 'lawyer' || user.practice_type !== 'firm' || !user.firm_id) {
+    return res.status(403).json({ error: 'Only law firm members can assign matters.' });
   }
   const { case_id, associate_user_id } = req.body;
 

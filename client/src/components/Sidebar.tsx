@@ -42,16 +42,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   if (currentUser.role === 'admin') {
     appNav.push(
       { id: 'verifications', label: 'Admin Console', icon: ShieldCheck, badge: pendingVerifCount },
-      { id: 'firm', label: 'Law Firms', icon: Building2 },
-      { id: 'cases', label: 'All Cases', icon: Briefcase },
-      { id: 'tasks', label: 'Task Board', icon: CheckSquare },
-      { id: 'complaints', label: 'Complaints', icon: AlertCircle },
-      { id: 'calendar', label: 'Appointments', icon: Calendar },
-      { id: 'messages', label: 'Messages', icon: MessageSquare, badge: unreadCount }
-    );
-    extraNav.push(
-      { id: 'documents', label: 'Files & Docs', icon: FileText },
-      { id: 'invoices', label: 'Payments & Bills', icon: CreditCard }
+      { id: 'complaints', label: 'Complaints Board', icon: AlertCircle }
     );
   } else {
     if (currentUser.role === 'lawyer' && currentUser.practice_type === 'firm') {
