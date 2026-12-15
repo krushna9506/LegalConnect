@@ -196,11 +196,12 @@ router.post('/', requireAuth, asyncHandler(async (req, res) => {
 }));
 
 router.patch('/:id', requireAuth, asyncHandler(async (req, res) => {
-  if (!canManageCase(req.user)) {
-    return res.status(403).json({ error: 'Only lawyers or administrators can update case management fields.' });
-  }
   const existing = await db.get('SELECT * FROM cases WHERE id = ?', req.params.id);
   if (!existing) return res.status(404).json({ error: 'Case not found' });
+  const isOwnerClient = req.user.role === 'customer' && existing.customer_id === req.user.id;
+  if (!canManageCase(req.user) && !isOwnerClient) {
+    return res.status(403).json({ error: 'Access denied to update this case.' });
+  }
   if (!(await canUserAccessCase(req.user, existing))) return res.status(403).json({ error: 'Access denied to this case.' });
 
   const {
@@ -222,13 +223,16 @@ router.patch('/:id', requireAuth, asyncHandler(async (req, res) => {
     is_archived
   } = req.body;
 
+  const isLawyer = req.user.role === 'lawyer';
   const now = new Date().toISOString();
   const nextStatus = status ?? existing.status;
-  const nextStage = stage ?? existing.stage ?? 'intake';
-  const nextProgress = progress_pct !== undefined
+  const nextStage = isLawyer ? (stage ?? existing.stage ?? 'intake') : (existing.stage ?? 'intake');
+  const nextProgress = isLawyer && progress_pct !== undefined
     ? Math.max(0, Math.min(100, Number(progress_pct) || 0))
     : (existing.progress_pct ?? 15);
-  const nextBlocker = blocker_reason !== undefined ? String(blocker_reason).trim() : (existing.blocker_reason || '');
+  const nextBlocker = isLawyer && blocker_reason !== undefined
+    ? String(blocker_reason).trim()
+    : (existing.blocker_reason || '');
   const nextArchived = is_archived !== undefined ? (is_archived ? 1 : 0) : existing.is_archived;
   const archivedAt = is_archived !== undefined
     ? (is_archived ? now : null)
@@ -237,8 +241,8 @@ router.patch('/:id', requireAuth, asyncHandler(async (req, res) => {
     ? (status === 'closed' ? (existing.closed_at || now) : null)
     : existing.closed_at;
 
-  const newWalled = is_walled !== undefined ? (is_walled ? 1 : 0) : existing.is_walled;
-  const newAllowed = walled_allowed_ids !== undefined
+  const newWalled = isLawyer && is_walled !== undefined ? (is_walled ? 1 : 0) : existing.is_walled;
+  const newAllowed = isLawyer && walled_allowed_ids !== undefined
     ? JSON.stringify(walled_allowed_ids)
     : existing.walled_allowed_ids_json;
 
@@ -301,11 +305,12 @@ router.patch('/:id', requireAuth, asyncHandler(async (req, res) => {
 
 // Soft-delete case (undoable via POST /:id/restore)
 router.delete('/:id', requireAuth, asyncHandler(async (req, res) => {
-  if (!canManageCase(req.user)) {
-    return res.status(403).json({ error: 'Only lawyers or administrators can delete cases.' });
-  }
   const existing = await db.get('SELECT * FROM cases WHERE id = ?', req.params.id);
   if (!existing) return res.status(404).json({ error: 'Case not found' });
+  const isOwnerClient = req.user.role === 'customer' && existing.customer_id === req.user.id;
+  if (!canManageCase(req.user) && !isOwnerClient) {
+    return res.status(403).json({ error: 'Access denied to delete this case.' });
+  }
   if (!(await canUserAccessCase(req.user, existing))) return res.status(403).json({ error: 'Access denied to this case.' });
 
   const now = new Date().toISOString();
@@ -318,11 +323,12 @@ router.delete('/:id', requireAuth, asyncHandler(async (req, res) => {
 }));
 
 router.post('/:id/restore', requireAuth, asyncHandler(async (req, res) => {
-  if (!canManageCase(req.user)) {
-    return res.status(403).json({ error: 'Only lawyers or administrators can restore cases.' });
-  }
   const existing = await db.get('SELECT * FROM cases WHERE id = ?', req.params.id);
   if (!existing) return res.status(404).json({ error: 'Case not found' });
+  const isOwnerClient = req.user.role === 'customer' && existing.customer_id === req.user.id;
+  if (!canManageCase(req.user) && !isOwnerClient) {
+    return res.status(403).json({ error: 'Access denied to restore this case.' });
+  }
   if (!(await canUserAccessCase(req.user, existing))) return res.status(403).json({ error: 'Access denied to this case.' });
 
   await db.run('UPDATE cases SET deleted_at = NULL WHERE id = ?', existing.id);
@@ -367,18 +373,21 @@ router.post('/:id/events', requireAuth, asyncHandler(async (req, res) => {
 
 router.patch('/:id/events/:eventId', requireAuth, asyncHandler(async (req, res) => {
   const user = req.user;
-  if (!canManageCase(user)) return res.status(403).json({ error: 'Only lawyers or administrators can edit timeline entries.' });
   const item = await db.get('SELECT * FROM cases WHERE id = ?', req.params.id);
   if (!item) return res.status(404).json({ error: 'Case not found' });
+  const isOwnerClient = user.role === 'customer' && item.customer_id === user.id;
+  if (!canManageCase(user) && !isOwnerClient) return res.status(403).json({ error: 'Access denied to edit timeline entries.' });
   if (!(await canUserAccessCase(user, item))) return res.status(403).json({ error: 'Access denied to this case.' });
 
   const ev = await db.get('SELECT * FROM case_events WHERE id = ? AND case_id = ?', req.params.eventId, item.id);
   if (!ev) return res.status(404).json({ error: 'Timeline entry not found' });
+  if (isOwnerClient && ev.is_internal) return res.status(403).json({ error: 'Confidential lawyer notes cannot be edited by clients.' });
 
   const { action, details, is_internal, is_archived } = req.body;
   const now = new Date().toISOString();
   const nextArchived = is_archived !== undefined ? (is_archived ? 1 : 0) : ev.is_archived;
   const archivedAt = is_archived !== undefined ? (is_archived ? now : null) : ev.archived_at;
+  const nextInternal = user.role === 'lawyer' && is_internal !== undefined ? (is_internal ? 1 : 0) : ev.is_internal;
 
   await db.run(
     `UPDATE case_events
@@ -386,7 +395,7 @@ router.patch('/:id/events/:eventId', requireAuth, asyncHandler(async (req, res) 
      WHERE id = ?`,
     action !== undefined ? action : ev.action,
     details !== undefined ? details : ev.details,
-    is_internal !== undefined ? (is_internal ? 1 : 0) : ev.is_internal,
+    nextInternal,
     nextArchived,
     archivedAt,
     now,
@@ -400,13 +409,15 @@ router.patch('/:id/events/:eventId', requireAuth, asyncHandler(async (req, res) 
 
 router.delete('/:id/events/:eventId', requireAuth, asyncHandler(async (req, res) => {
   const user = req.user;
-  if (!canManageCase(user)) return res.status(403).json({ error: 'Only lawyers or administrators can delete timeline entries.' });
   const item = await db.get('SELECT * FROM cases WHERE id = ?', req.params.id);
   if (!item) return res.status(404).json({ error: 'Case not found' });
+  const isOwnerClient = user.role === 'customer' && item.customer_id === user.id;
+  if (!canManageCase(user) && !isOwnerClient) return res.status(403).json({ error: 'Access denied to delete timeline entries.' });
   if (!(await canUserAccessCase(user, item))) return res.status(403).json({ error: 'Access denied to this case.' });
 
   const ev = await db.get('SELECT * FROM case_events WHERE id = ? AND case_id = ?', req.params.eventId, item.id);
   if (!ev) return res.status(404).json({ error: 'Timeline entry not found' });
+  if (isOwnerClient && ev.is_internal) return res.status(403).json({ error: 'Confidential lawyer notes cannot be deleted by clients.' });
 
   const now = new Date().toISOString();
   await db.run('UPDATE case_events SET deleted_at = ? WHERE id = ?', now, ev.id);
@@ -418,9 +429,10 @@ router.delete('/:id/events/:eventId', requireAuth, asyncHandler(async (req, res)
 
 router.post('/:id/events/:eventId/restore', requireAuth, asyncHandler(async (req, res) => {
   const user = req.user;
-  if (!canManageCase(user)) return res.status(403).json({ error: 'Only lawyers or administrators can restore timeline entries.' });
   const item = await db.get('SELECT * FROM cases WHERE id = ?', req.params.id);
   if (!item) return res.status(404).json({ error: 'Case not found' });
+  const isOwnerClient = user.role === 'customer' && item.customer_id === user.id;
+  if (!canManageCase(user) && !isOwnerClient) return res.status(403).json({ error: 'Access denied to restore timeline entries.' });
   if (!(await canUserAccessCase(user, item))) return res.status(403).json({ error: 'Access denied to this case.' });
 
   await db.run('UPDATE case_events SET deleted_at = NULL WHERE id = ? AND case_id = ?', req.params.eventId, item.id);

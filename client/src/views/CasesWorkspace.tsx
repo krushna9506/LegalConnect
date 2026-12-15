@@ -142,7 +142,8 @@ export const CasesWorkspace: React.FC<CasesWorkspaceProps> = ({
     }
   }, [activeCase?.id, activeCase?.next_hearing_or_step, activeCase?.stage, activeCase?.progress_pct, activeCase?.blocker_reason]);
 
-  const canOpenMatter = isPrivileged;
+  const canOpenMatter =
+    (currentUser.role === 'customer' && connectedLawyers.length > 0) || isPrivileged;
 
   const handleDeleteCase = async (c: LegalCase) => {
     const res = await api.deleteCase(c.id);
@@ -199,13 +200,11 @@ export const CasesWorkspace: React.FC<CasesWorkspaceProps> = ({
             {currentUser.role === 'admin' ? 'All Platform Cases' : 'My Cases'}
           </h2>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            {isPrivileged
-              ? 'Track active matters, walk-in clients, confidential timelines, and editable Past Records.'
-              : 'View live progress, current stage, blockers, and updates shared by your assigned lawyer.'}
+            Track active matters, walk-in clients, confidential timelines, and editable Past Records.
           </p>
         </div>
 
-        {/* Active vs Past/Closed toggle */}
+        {/* Active vs Past Records toggle */}
         <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl w-fit">
           <button
             onClick={() => setViewMode('active')}
@@ -222,7 +221,7 @@ export const CasesWorkspace: React.FC<CasesWorkspaceProps> = ({
             }`}
           >
             <Archive className="w-3.5 h-3.5" />
-            {isPrivileged ? `Past Records (${pastCasesCount})` : `Closed Cases (${pastCasesCount})`}
+            Past Records ({pastCasesCount})
           </button>
         </div>
       </div>
@@ -387,9 +386,9 @@ export const CasesWorkspace: React.FC<CasesWorkspaceProps> = ({
           )}
         </form>
       ) : (
-        <div className="bg-blue-50/70 border border-blue-200 p-4 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-          <span className="text-blue-900 font-medium">
-            Your lawyer creates and updates your cases. Need help with a new matter? Request a consultancy first.
+        <div className="bg-amber-50 border border-amber-200 p-4 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <span className="text-amber-900 font-medium">
+            Book an appointment with a lawyer first before starting a new case.
           </span>
           <button
             onClick={onGoToDirectory}
@@ -488,7 +487,7 @@ export const CasesWorkspace: React.FC<CasesWorkspaceProps> = ({
                     )}
                   </div>
 
-                  {isPrivileged ? (
+                  {(isPrivileged || currentUser.role === 'customer') ? (
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
                       <select
                         value={activeCase.status}
@@ -512,10 +511,10 @@ export const CasesWorkspace: React.FC<CasesWorkspaceProps> = ({
                           await onRefreshCasesAndTasks();
                         }}
                         className="px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1 cursor-pointer"
-                        title={activeCase.is_archived ? 'Restore to Active Cases' : 'Close & move to Past Records (not deleted)'}
+                        title={activeCase.is_archived ? 'Restore to Active Cases' : 'Move to Past Records (still editable)'}
                       >
                         {activeCase.is_archived ? <RotateCcw className="w-3.5 h-3.5" /> : <Archive className="w-3.5 h-3.5" />}
-                        <span className="hidden sm:inline">{activeCase.is_archived ? 'Reopen' : 'Past Record'}</span>
+                        <span>{activeCase.is_archived ? 'Reopen' : 'Past Record'}</span>
                       </button>
 
                       <button
@@ -742,7 +741,7 @@ export const CasesWorkspace: React.FC<CasesWorkspaceProps> = ({
                     })}
                   </div>
 
-                  {isPrivileged && (subTab === 'timeline' || subTab === 'notes') && (
+                  {(subTab === 'timeline' || subTab === 'notes') && (
                     <button
                       onClick={() => setShowArchivedEvents((prev) => !prev)}
                       className={`mb-1 px-2.5 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 cursor-pointer ${
@@ -814,7 +813,7 @@ export const CasesWorkspace: React.FC<CasesWorkspaceProps> = ({
                                   </span>
                                   <div className="flex items-center gap-1">
                                     <span className="text-[10px] text-gray-400 mr-1">{new Date(ev.timestamp).toLocaleDateString()}</span>
-                                    {isPrivileged && (
+                                    {(isPrivileged || (currentUser.role === 'customer' && !ev.is_internal)) && (
                                       <>
                                         <button
                                           onClick={() => {
@@ -858,48 +857,46 @@ export const CasesWorkspace: React.FC<CasesWorkspaceProps> = ({
 
                 {subTab === 'tasks' && (
                   <div className="space-y-4">
-                    {isPrivileged && (
-                      <form
-                        onSubmit={async (e) => {
-                          e.preventDefault();
-                          if (!newTaskTitle.trim()) return;
-                          await api.createTask({
-                            case_id: activeCase.id,
-                            title: newTaskTitle.trim(),
-                            description: newTaskDetails.trim(),
-                            status: 'todo'
-                          });
-                          setNewTaskTitle('');
-                          setNewTaskDetails('');
-                          await onRefreshCasesAndTasks();
-                        }}
-                        className="bg-gray-50 p-4 rounded-xl border border-gray-200 space-y-2.5"
-                      >
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (!newTaskTitle.trim()) return;
+                        await api.createTask({
+                          case_id: activeCase.id,
+                          title: newTaskTitle.trim(),
+                          description: newTaskDetails.trim(),
+                          status: 'todo'
+                        });
+                        setNewTaskTitle('');
+                        setNewTaskDetails('');
+                        await onRefreshCasesAndTasks();
+                      }}
+                      className="bg-gray-50 p-4 rounded-xl border border-gray-200 space-y-2.5"
+                    >
+                      <input
+                        type="text"
+                        value={newTaskTitle}
+                        onChange={(e) => setNewTaskTitle(e.target.value)}
+                        placeholder="Add a task (e.g. Send legal notice)..."
+                        required
+                        className="w-full text-xs p-2.5 rounded-lg border border-gray-300 bg-white"
+                      />
+                      <div className="flex flex-col sm:flex-row gap-2">
                         <input
                           type="text"
-                          value={newTaskTitle}
-                          onChange={(e) => setNewTaskTitle(e.target.value)}
-                          placeholder="Add a task (e.g. Send legal notice)..."
-                          required
-                          className="w-full text-xs p-2.5 rounded-lg border border-gray-300 bg-white"
+                          value={newTaskDetails}
+                          onChange={(e) => setNewTaskDetails(e.target.value)}
+                          placeholder="Details / deadline notes..."
+                          className="flex-1 text-xs p-2.5 rounded-lg border border-gray-300 bg-white"
                         />
-                        <div className="flex flex-col sm:flex-row gap-2">
-                          <input
-                            type="text"
-                            value={newTaskDetails}
-                            onChange={(e) => setNewTaskDetails(e.target.value)}
-                            placeholder="Details / deadline notes..."
-                            className="flex-1 text-xs p-2.5 rounded-lg border border-gray-300 bg-white"
-                          />
-                          <button
-                            type="submit"
-                            className="px-4 py-2 bg-blue-600 text-white text-xs font-semibold rounded-lg hover:bg-blue-700 cursor-pointer shrink-0"
-                          >
-                            Add Task
-                          </button>
-                        </div>
-                      </form>
-                    )}
+                        <button
+                          type="submit"
+                          className="px-4 py-2 bg-blue-600 text-white text-xs font-semibold rounded-lg hover:bg-blue-700 cursor-pointer shrink-0"
+                        >
+                          Add Task
+                        </button>
+                      </div>
+                    </form>
 
                     <div className="space-y-2.5">
                       {caseTasks.length === 0 ? (
@@ -962,34 +959,34 @@ export const CasesWorkspace: React.FC<CasesWorkspaceProps> = ({
 
                 {subTab === 'notes' && (
                   <div className="space-y-4">
-                    {isPrivileged && (
-                      <form
-                        onSubmit={async (e) => {
-                          e.preventDefault();
-                          if (!newNoteContent.trim()) return;
-                          await onAddCaseNote(activeCase.id, newNoteTitle.trim(), newNoteContent.trim(), newNoteInternal);
-                          setNewNoteTitle('');
-                          setNewNoteContent('');
-                          setNewNoteInternal(false);
-                        }}
-                        className="bg-gray-50 p-4 rounded-xl border border-gray-200 space-y-2.5"
-                      >
-                        <input
-                          type="text"
-                          value={newNoteTitle}
-                          onChange={(e) => setNewNoteTitle(e.target.value)}
-                          placeholder="Note title..."
-                          required
-                          className="w-full text-xs p-2.5 rounded-lg border border-gray-300 bg-white"
-                        />
-                        <textarea
-                          value={newNoteContent}
-                          onChange={(e) => setNewNoteContent(e.target.value)}
-                          placeholder="Enter legal analysis or consultation notes..."
-                          rows={3}
-                          required
-                          className="w-full text-xs p-2.5 rounded-lg border border-gray-300 bg-white"
-                        />
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (!newNoteContent.trim()) return;
+                        await onAddCaseNote(activeCase.id, newNoteTitle.trim(), newNoteContent.trim(), newNoteInternal);
+                        setNewNoteTitle('');
+                        setNewNoteContent('');
+                        setNewNoteInternal(false);
+                      }}
+                      className="bg-gray-50 p-4 rounded-xl border border-gray-200 space-y-2.5"
+                    >
+                      <input
+                        type="text"
+                        value={newNoteTitle}
+                        onChange={(e) => setNewNoteTitle(e.target.value)}
+                        placeholder="Note title..."
+                        required
+                        className="w-full text-xs p-2.5 rounded-lg border border-gray-300 bg-white"
+                      />
+                      <textarea
+                        value={newNoteContent}
+                        onChange={(e) => setNewNoteContent(e.target.value)}
+                        placeholder="Enter legal analysis or consultation notes..."
+                        rows={3}
+                        required
+                        className="w-full text-xs p-2.5 rounded-lg border border-gray-300 bg-white"
+                      />
+                      {isPrivileged && (
                         <label className="flex items-center gap-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 px-3 py-2 rounded-lg cursor-pointer">
                           <input
                             type="checkbox"
@@ -999,14 +996,14 @@ export const CasesWorkspace: React.FC<CasesWorkspaceProps> = ({
                           <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                           <span>Private / Confidential Note (Hidden from Client)</span>
                         </label>
-                        <button
-                          type="submit"
-                          className="px-4 py-2 bg-blue-600 text-white text-xs font-semibold rounded-lg hover:bg-blue-700 cursor-pointer"
-                        >
-                          Save Note
-                        </button>
-                      </form>
-                    )}
+                      )}
+                      <button
+                        type="submit"
+                        className="px-4 py-2 bg-blue-600 text-white text-xs font-semibold rounded-lg hover:bg-blue-700 cursor-pointer"
+                      >
+                        Save Note
+                      </button>
+                    </form>
 
                     <div className="space-y-3">
                       {visibleEvents
@@ -1020,7 +1017,7 @@ export const CasesWorkspace: React.FC<CasesWorkspaceProps> = ({
                               </span>
                               <div className="flex items-center gap-1">
                                 <span className="text-gray-400 mr-1">{new Date(ev.timestamp).toLocaleDateString()}</span>
-                                {isPrivileged && (
+                                {(isPrivileged || (currentUser.role === 'customer' && !ev.is_internal)) && (
                                   <>
                                     <button
                                       onClick={() => handleToggleEventArchive(activeCase.id, ev)}
