@@ -6,7 +6,7 @@ LegalConnect is a full-stack legal practice management, client advisory, and law
 
 - **Role-Based Authentication & Onboarding**: `scrypt` password hashing + HMAC-SHA256 JWT tokens supporting **Client / User**, **Independent Advocate**, **Law Firm Managing Partner** (create firm + invite code), **Law Firm Associate** (join via invite code), and **Platform Admin**.
 - **Appointment-Gated Connections**: Clients can browse verified advocates and book consultations, and unlock direct messaging, audio/video calling, and file sharing only after booking.
-- **Persistent Cloud & Local Database (`PostgreSQL` + `node:sqlite`)**: Uses **PostgreSQL (`DATABASE_URL`)** in cloud deployments (Neon Free / Supabase Free) for permanent zero-cost data and file persistence, or automatically falls back to local **SQLite (`server/data/legalconnect.db`)** when `DATABASE_URL` is unset.
+- **Persistent Cloud & Local Database (`PostgreSQL` + `node:sqlite`)**: Uses **PostgreSQL (`DATABASE_URL`)** in cloud deployments (Neon / Supabase free tiers, subject to provider limits and terms), or automatically falls back to local **SQLite (`server/data/legalconnect.db`)** when `DATABASE_URL` is unset.
 - **Real-Time Communication & WebRTC Calling**: Socket.IO rooms for instant messaging (Firm Team Group, 1-on-1 Colleague DM, Client-Lawyer), live notifications, and peer-to-peer WebRTC audio/video consultations.
 - **Persistent Document Vault**: Multipart file uploads (`multer`) stored persistently inside PostgreSQL `document_blobs` (`BYTEA`) — with local disk fallback for SQLite — protected by strict RBAC download authorization.
 - **Consumer Grievances & Public Forum**: Consumer Protection Act 2019 jurisdiction classification (District/State/National Commission), 4-stage tracking pipeline (`Registered` → `Under Review` → `Legal Notice` → `Resolved`), advocate proposals, and anonymized public consumer forum.
@@ -48,9 +48,9 @@ docker build -t legalconnect .
 docker run -p 5000:5000 -e JWT_SECRET=your-secret -v legalconnect_data:/app/server/data -v legalconnect_uploads:/app/server/uploads legalconnect
 ```
 
-### 1. Free Cloud Database (Neon Free or Supabase Free PostgreSQL)
-Because Render's Free tier resets local container disks on sleep/redeploy, connect a free managed PostgreSQL database so **all users, cases, complaints, messages, AND uploaded documents (`document_blobs`) persist permanently at $0 cost**:
-1. Create a free PostgreSQL database on **[Neon.tech](https://neon.tech)** (0.5 GB free tier, no card required) or **[Supabase.com](https://supabase.com)**.
+### 1. Cloud Database (Free-Tier Options)
+Because Render's Free tier resets local container disks on sleep/redeploy, connect a managed PostgreSQL database so records and uploaded documents (`document_blobs`) survive backend restarts. Free-tier capacity, availability, and pricing are controlled by each provider and can change:
+1. Create a PostgreSQL database on **[Neon.tech](https://neon.tech)** or **[Supabase.com](https://supabase.com)** using a plan that meets your needs.
 2. Copy the PostgreSQL connection string (`postgresql://...?sslmode=require`).
 
 ### 2. Render (Backend — Node.js + Socket.IO — Free Tier)
