@@ -197,8 +197,8 @@ export const ComplaintsWorkspace: React.FC<ComplaintsWorkspaceProps> = ({
   return (
     <div className="p-4 sm:p-6 lg:p-8 space-y-8 max-w-7xl mx-auto w-full">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-slate-200/80">
-        <div>
+      <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-4 pb-5 border-b border-slate-200/80">
+        <div className="min-w-0">
           <div className="flex items-center gap-2">
             <span className="text-[11px] uppercase tracking-[0.08em] font-bold text-blue-600">
               Consumer Rights Help
@@ -216,12 +216,12 @@ export const ComplaintsWorkspace: React.FC<ComplaintsWorkspaceProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
-          <div className="bg-slate-100 p-1 rounded-lg flex items-center text-xs font-semibold">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="bg-slate-100 p-1 rounded-lg flex flex-wrap items-center text-xs font-semibold">
             <button
               type="button"
               onClick={() => setViewMode('my')}
-              className={`px-3 py-1.5 rounded-md cursor-pointer transition-colors ${
+              className={`px-3 py-1.5 rounded-md cursor-pointer transition-colors whitespace-nowrap ${
                 viewMode === 'my' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -230,11 +230,11 @@ export const ComplaintsWorkspace: React.FC<ComplaintsWorkspaceProps> = ({
             <button
               type="button"
               onClick={() => setViewMode('forum')}
-              className={`px-3 py-1.5 rounded-md flex items-center gap-1.5 cursor-pointer transition-colors ${
+              className={`px-3 py-1.5 rounded-md flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
                 viewMode === 'forum' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Globe className="w-3.5 h-3.5 text-blue-600" />
+              <Globe className="w-3.5 h-3.5 text-blue-600 shrink-0" />
               <span>Public Complaints ({forumComplaints.length})</span>
             </button>
           </div>
@@ -246,9 +246,9 @@ export const ComplaintsWorkspace: React.FC<ComplaintsWorkspaceProps> = ({
                 setViewMode('my');
                 setShowFileForm(!showFileForm);
               }}
-              className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-sm cursor-pointer"
+              className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-sm cursor-pointer whitespace-nowrap shrink-0"
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="w-3.5 h-3.5 shrink-0" />
               <span>{showFileForm ? 'Close Form' : 'File a Complaint'}</span>
             </button>
           )}
