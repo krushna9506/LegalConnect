@@ -62,7 +62,7 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
   });
 
   return (
-    <div className="p-6 lg:p-8 space-y-8 max-w-7xl mx-auto">
+    <div className="p-4 sm:p-6 lg:p-8 space-y-8 max-w-7xl mx-auto w-full">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-slate-200/80">
         <div>
           <h2 className="text-2xl font-bold text-slate-900 tracking-tight">Appointments &amp; Schedule</h2>

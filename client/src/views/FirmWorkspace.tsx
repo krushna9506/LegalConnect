@@ -137,7 +137,7 @@ export const FirmWorkspace: React.FC<FirmWorkspaceProps> = ({
   const firmTasks = tasks.filter((t) => t.firm_id === firm.id);
 
   return (
-    <div className="p-6 lg:p-8 space-y-8 max-w-7xl mx-auto">
+    <div className="p-4 sm:p-6 lg:p-8 space-y-8 max-w-7xl mx-auto w-full">
       {/* Firm Header Banner */}
       <div className="bg-[#111827] text-white p-6 lg:p-7 rounded-2xl shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-5">
         <div>
@@ -217,14 +217,14 @@ export const FirmWorkspace: React.FC<FirmWorkspaceProps> = ({
         </div>
 
         {/* Add Task Bar */}
-        <form onSubmit={handleCreateFirmTask} className="grid grid-cols-1 md:grid-cols-6 gap-2.5 bg-gray-50 p-3.5 rounded-xl border border-gray-200">
+        <form onSubmit={handleCreateFirmTask} className="grid grid-cols-1 gap-2.5 rounded-xl border border-gray-200 bg-gray-50 p-3.5 sm:grid-cols-2 xl:grid-cols-6">
           <input
             type="text"
             value={newTaskTitle}
             onChange={(e) => setNewTaskTitle(e.target.value)}
             placeholder="New firm task (e.g. File Written Statement)..."
             required
-            className="md:col-span-2 text-xs px-3 py-2 rounded-lg border border-gray-300 bg-white"
+            className="text-xs px-3 py-2 rounded-lg border border-gray-300 bg-white sm:col-span-2 xl:col-span-2"
           />
           <select
             value={newTaskCaseId}
@@ -456,7 +456,7 @@ export const FirmWorkspace: React.FC<FirmWorkspaceProps> = ({
             </form>
 
             {/* Private Case Lock for Managing Partner */}
-            {currentUser.firm_role === 'Managing Partner' && firmCases.length > 0 && (
+            {(currentUser.firm_role === 'Managing Partner' || currentUser.role === 'admin') && firmCases.length > 0 && (
               <div className="pt-3 border-t border-gray-100 space-y-2">
                 <div className="text-[11px] font-bold text-gray-800 flex items-center gap-1.5">
                   <ShieldAlert className="w-3.5 h-3.5 text-amber-600" />
@@ -521,6 +521,169 @@ export const FirmWorkspace: React.FC<FirmWorkspaceProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Law Firm Admin Control Center (Managing Partner & Platform Admin) */}
+      {(currentUser.firm_role === 'Managing Partner' || currentUser.role === 'admin') && (
+        <div className="space-y-6 pt-2">
+          {/* Firm Lawyers Control */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Firm Admin: Lawyer Control ({members.length})</h3>
+                <p className="text-xs text-slate-500">Update roles, suspend/reactivate, or remove lawyers from your firm.</p>
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs min-w-[600px]">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px]">
+                  <tr>
+                    <th className="px-4 py-3">Lawyer</th>
+                    <th className="px-4 py-3">Firm Role</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3 text-right">Controls</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {members.map((m: any) => (
+                    <tr key={m.user_id} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-3">
+                        <div className="font-semibold text-slate-900">{m.name}</div>
+                        <div className="text-[11px] text-slate-500">{m.email}</div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <select
+                          value={m.role_in_firm}
+                          onChange={async (e) => {
+                            await api.updateFirmMember(m.user_id, { firm_role: e.target.value });
+                            await loadFirmDetails();
+                            await onRefreshData();
+                          }}
+                          className="text-xs px-2 py-1 border border-slate-300 rounded bg-white"
+                        >
+                          <option value="Managing Partner">Managing Partner</option>
+                          <option value="Senior Associate">Senior Associate</option>
+                          <option value="Associate">Associate</option>
+                          <option value="Junior Associate">Junior Associate</option>
+                          <option value="Paralegal">Paralegal</option>
+                        </select>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                          m.status === 'active' ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'
+                        }`}>
+                          {m.status}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-right space-x-2">
+                        {m.user_id !== currentUser.id && (
+                          <>
+                            <button
+                              onClick={async () => {
+                                await api.updateFirmMember(m.user_id, {
+                                  status: m.status === 'suspended' ? 'active' : 'suspended'
+                                });
+                                await loadFirmDetails();
+                              }}
+                              className="px-2.5 py-1 rounded text-[11px] font-semibold border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 cursor-pointer"
+                            >
+                              {m.status === 'suspended' ? 'Activate' : 'Suspend'}
+                            </button>
+                            <button
+                              onClick={async () => {
+                                await api.removeFirmMember(m.user_id);
+                                await loadFirmDetails();
+                                await onRefreshData();
+                              }}
+                              className="px-2.5 py-1 rounded text-[11px] font-semibold border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 cursor-pointer"
+                            >
+                              Remove
+                            </button>
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Unified Firm Clients & Activity Grid */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+              <div className="p-4 border-b border-slate-100">
+                <h3 className="text-sm font-bold text-slate-900">
+                  All Firm Clients ({firmData?.clients?.length || 0})
+                </h3>
+                <p className="text-xs text-slate-500">Includes registered clients and walk-in clients added by associates.</p>
+              </div>
+              <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto">
+                {(firmData?.clients || []).length === 0 ? (
+                  <p className="p-6 text-xs text-slate-400 text-center">No firm clients recorded yet.</p>
+                ) : (
+                  (firmData?.clients || []).map((cl: any) => (
+                    <div key={cl.id} className="p-3.5 sm:p-4 flex items-start justify-between gap-3 text-xs">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-900 flex flex-wrap items-center gap-1.5">
+                          <span>{cl.name}</span>
+                          {cl.is_external && (
+                            <span className="px-1.5 py-0.5 bg-amber-50 text-amber-800 border border-amber-200 rounded text-[9px] font-bold">
+                              Walk-in
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-500 truncate">
+                          {[cl.phone, cl.email].filter(Boolean).join(' · ') || 'No contact info'}
+                        </div>
+                        {cl.assigned_lawyers?.length > 0 && (
+                          <div className="text-[10px] text-blue-700 mt-0.5">
+                            Team: {cl.assigned_lawyers.join(', ')}
+                          </div>
+                        )}
+                      </div>
+                      <div className="text-right shrink-0 text-[11px] text-slate-600">
+                        <div><strong>{cl.active_cases}</strong> active</div>
+                        <div className="text-slate-400">{cl.closed_cases} past</div>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+              <div className="p-4 border-b border-slate-100">
+                <h3 className="text-sm font-bold text-slate-900">
+                  Team Activity &amp; Oversight Log ({firmData?.audit_logs?.length || 0})
+                </h3>
+                <p className="text-xs text-slate-500">Live record of lawyer and case actions across your firm.</p>
+              </div>
+              <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto">
+                {(firmData?.audit_logs || []).length === 0 ? (
+                  <p className="p-6 text-xs text-slate-400 text-center">No activity logged for this firm yet.</p>
+                ) : (
+                  (firmData?.audit_logs || []).map((log: any) => (
+                    <div key={log.id} className="p-3.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-900">
+                          {log.actor_name}{' '}
+                          <span className="font-mono text-[10px] px-1.5 py-0.5 bg-slate-100 text-slate-700 rounded">
+                            {log.action}
+                          </span>
+                        </span>
+                        <span className="text-[10px] text-slate-400 tabular-nums">
+                          {new Date(log.timestamp).toLocaleString()}
+                        </span>
+                      </div>
+                      {log.details && <p className="text-[11px] text-slate-600 mt-0.5">{log.details}</p>}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -7,11 +7,10 @@ const router = Router();
 
 router.get('/', requireAuth, asyncHandler(async (req, res) => {
   const user = req.user;
-  if (user.role === 'admin') {
-    return res.status(403).json({ error: 'Private client and firm billing records are strictly confidential.' });
-  }
   let rows = [];
-  if (user.role === 'customer') {
+  if (user.role === 'admin') {
+    rows = await db.all('SELECT * FROM payments ORDER BY created_at DESC');
+  } else if (user.role === 'customer') {
     rows = await db.all('SELECT * FROM payments WHERE customer_id = ? ORDER BY created_at DESC', user.id);
   } else if (user.role === 'lawyer') {
     if (user.practice_type === 'firm' && user.firm_id && user.firm_role === 'Managing Partner') {

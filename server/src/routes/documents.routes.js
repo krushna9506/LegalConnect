@@ -6,6 +6,7 @@ import { db, UPLOADS_DIR, isPostgres, saveFileBlob, getFileBlob } from '../db/da
 import { requireAuth, asyncHandler } from '../middleware/auth.middleware.js';
 import { canUserAccessDocument, canUserAccessCase, hasAppointmentConnection } from '../utils/permissions.js';
 import { createNotification, getIO } from '../services/notifications.js';
+import { logAudit } from '../services/audit.js';
 
 const router = Router();
 
@@ -25,15 +26,16 @@ function formatBytes(bytes) {
 
 router.get('/', requireAuth, asyncHandler(async (req, res) => {
   const user = req.user;
-  if (user.role === 'admin') {
-    return res.status(403).json({ error: 'Confidential legal documents cannot be viewed by administrators.' });
-  }
-
-  const allDocs = await db.all('SELECT * FROM documents ORDER BY uploaded_at DESC');
+  const includeDeleted = req.query.include_deleted === 'true' && (user.role === 'admin' || user.role === 'lawyer');
+  const allDocs = await db.all(
+    includeDeleted
+      ? 'SELECT * FROM documents ORDER BY uploaded_at DESC'
+      : 'SELECT * FROM documents WHERE deleted_at IS NULL ORDER BY uploaded_at DESC'
+  );
   const docs = [];
   for (const d of allDocs) {
     if (await canUserAccessDocument(user, d)) {
-      docs.push({ ...d, shared_with: JSON.parse(d.shared_with_json || '[]') });
+      docs.push({ ...d, is_archived: Boolean(d.is_archived), shared_with: JSON.parse(d.shared_with_json || '[]') });
     }
   }
 
@@ -42,7 +44,6 @@ router.get('/', requireAuth, asyncHandler(async (req, res) => {
 
 router.post('/upload', requireAuth, upload.single('file'), asyncHandler(async (req, res) => {
   const user = req.user;
-  if (user.role === 'admin') return res.status(403).json({ error: 'Admins cannot upload documents into private vaults.' });
   const file = req.file;
   if (!file) return res.status(400).json({ error: 'No file uploaded' });
 
@@ -120,6 +121,54 @@ router.get('/:id/download', requireAuth, asyncHandler(async (req, res) => {
 
   res.setHeader('Content-Disposition', `attachment; filename="${doc.title || 'document.txt'}"`);
   res.type('text/plain').send(`LegalConnect Saved File\nDocument: ${doc.title}\nUploaded by: ${doc.owner_name}\nUploaded at: ${doc.uploaded_at}\n`);
+}));
+
+router.patch('/:id', requireAuth, asyncHandler(async (req, res) => {
+  const doc = await db.get('SELECT * FROM documents WHERE id = ?', req.params.id);
+  if (!doc) return res.status(404).json({ error: 'Document not found' });
+  if (!(await canUserAccessDocument(req.user, doc))) {
+    return res.status(403).json({ error: 'Access denied to this document.' });
+  }
+
+  const { title, is_archived } = req.body;
+  const now = new Date().toISOString();
+  const nextArchived = is_archived !== undefined ? (is_archived ? 1 : 0) : doc.is_archived;
+  const archivedAt = is_archived !== undefined ? (is_archived ? now : null) : doc.archived_at;
+
+  await db.run(
+    'UPDATE documents SET title = ?, is_archived = ?, archived_at = ? WHERE id = ?',
+    title !== undefined ? title.trim() : doc.title,
+    nextArchived,
+    archivedAt,
+    doc.id
+  );
+  await logAudit(req.user, 'document.updated', 'document', doc.id, `Updated doc (archived=${Boolean(nextArchived)})`, doc.firm_id);
+  const updated = await db.get('SELECT * FROM documents WHERE id = ?', doc.id);
+  res.json({ success: true, document: { ...updated, is_archived: Boolean(updated.is_archived), shared_with: JSON.parse(updated.shared_with_json || '[]') } });
+}));
+
+router.delete('/:id', requireAuth, asyncHandler(async (req, res) => {
+  const doc = await db.get('SELECT * FROM documents WHERE id = ?', req.params.id);
+  if (!doc) return res.status(404).json({ error: 'Document not found' });
+  if (!(await canUserAccessDocument(req.user, doc))) {
+    return res.status(403).json({ error: 'Access denied to delete this document.' });
+  }
+  const now = new Date().toISOString();
+  await db.run('UPDATE documents SET deleted_at = ? WHERE id = ?', now, doc.id);
+  await logAudit(req.user, 'document.deleted', 'document', doc.id, `Soft-deleted "${doc.title}"`, doc.firm_id);
+  res.json({ success: true, id: doc.id, deleted_at: now });
+}));
+
+router.post('/:id/restore', requireAuth, asyncHandler(async (req, res) => {
+  const doc = await db.get('SELECT * FROM documents WHERE id = ?', req.params.id);
+  if (!doc) return res.status(404).json({ error: 'Document not found' });
+  if (!(await canUserAccessDocument(req.user, doc))) {
+    return res.status(403).json({ error: 'Access denied to restore this document.' });
+  }
+  await db.run('UPDATE documents SET deleted_at = NULL WHERE id = ?', doc.id);
+  await logAudit(req.user, 'document.restored', 'document', doc.id, `Restored "${doc.title}"`, doc.firm_id);
+  const updated = await db.get('SELECT * FROM documents WHERE id = ?', doc.id);
+  res.json({ success: true, document: { ...updated, is_archived: Boolean(updated.is_archived), shared_with: JSON.parse(updated.shared_with_json || '[]') } });
 }));
 
 export default router;

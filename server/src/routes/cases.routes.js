@@ -2,19 +2,59 @@ import { Router } from 'express';
 import { db } from '../db/database.js';
 import { requireAuth, asyncHandler } from '../middleware/auth.middleware.js';
 import { canUserAccessCase, hasAppointmentConnection } from '../utils/permissions.js';
+import { canManageCase } from '../utils/access-control.js';
 import { getIO } from '../services/notifications.js';
+import { logAudit } from '../services/audit.js';
 
 const router = Router();
 
+async function hydrateCase(c, user) {
+  let evs = await db.all(
+    'SELECT * FROM case_events WHERE case_id = ? AND deleted_at IS NULL ORDER BY timestamp DESC',
+    c.id
+  );
+  if (user.role === 'customer') {
+    evs = evs.filter((e) => !e.is_internal);
+  }
+  return {
+    ...c,
+    is_walled: Boolean(c.is_walled),
+    is_external_client: Boolean(c.is_external_client),
+    is_archived: Boolean(c.is_archived),
+    walled_allowed_ids: JSON.parse(c.walled_allowed_ids_json || '[]'),
+    events: evs.map((e) => ({
+      ...e,
+      is_internal: Boolean(e.is_internal),
+      is_archived: Boolean(e.is_archived)
+    }))
+  };
+}
+
 router.get('/', requireAuth, asyncHandler(async (req, res) => {
   const user = req.user;
+  const includeArchived = req.query.include_archived !== 'false';
+  const includeDeleted = req.query.include_deleted === 'true' && (user.role === 'admin' || user.role === 'lawyer');
+  const deletedClause = includeDeleted ? '1=1' : 'deleted_at IS NULL';
+  const archivedClause = includeArchived ? '1=1' : 'is_archived = 0';
+
   let rows = [];
-  if (user.role === 'customer') {
-    rows = await db.all('SELECT * FROM cases WHERE customer_id = ? ORDER BY created_at DESC', user.id);
+  if (user.role === 'admin') {
+    rows = await db.all(`SELECT * FROM cases WHERE ${deletedClause} AND ${archivedClause} ORDER BY created_at DESC`);
+  } else if (user.role === 'customer') {
+    rows = await db.all(
+      `SELECT * FROM cases WHERE customer_id = ? AND deleted_at IS NULL AND ${archivedClause} ORDER BY created_at DESC`,
+      user.id
+    );
   } else if (user.role === 'lawyer') {
     const rawRows = (user.practice_type === 'firm' && user.firm_id)
-      ? await db.all('SELECT * FROM cases WHERE firm_id = ? OR lawyer_id = ? ORDER BY created_at DESC', user.firm_id, user.id)
-      : await db.all('SELECT * FROM cases WHERE lawyer_id = ? ORDER BY created_at DESC', user.id);
+      ? await db.all(
+          `SELECT * FROM cases WHERE (firm_id = ? OR lawyer_id = ?) AND ${deletedClause} AND ${archivedClause} ORDER BY created_at DESC`,
+          user.firm_id, user.id
+        )
+      : await db.all(
+          `SELECT * FROM cases WHERE lawyer_id = ? AND ${deletedClause} AND ${archivedClause} ORDER BY created_at DESC`,
+          user.id
+        );
 
     for (const r of rawRows) {
       if (await canUserAccessCase(user, r)) {
@@ -25,14 +65,7 @@ router.get('/', requireAuth, asyncHandler(async (req, res) => {
 
   const enriched = [];
   for (const c of rows) {
-    let evs = await db.all('SELECT * FROM case_events WHERE case_id = ? ORDER BY timestamp DESC', c.id);
-    if (user.role === 'customer') evs = evs.filter(e => !e.is_internal);
-    enriched.push({
-      ...c,
-      is_walled: Boolean(c.is_walled),
-      walled_allowed_ids: JSON.parse(c.walled_allowed_ids_json || '[]'),
-      events: evs
-    });
+    enriched.push(await hydrateCase(c, user));
   }
 
   res.json({ cases: enriched });
@@ -40,25 +73,56 @@ router.get('/', requireAuth, asyncHandler(async (req, res) => {
 
 router.post('/', requireAuth, asyncHandler(async (req, res) => {
   const user = req.user;
-  if (user.role === 'admin') return res.status(403).json({ error: 'Admins cannot create client legal matters.' });
+  if (user.role === 'customer' && !req.body.lawyer_id) {
+    return res.status(400).json({ error: 'Select a verified advocate to open a case.' });
+  }
 
-  const { title, category, customer_id, customer_name, lawyer_id, next_hearing_or_step, priority, initial_note } = req.body;
+  const {
+    title,
+    category,
+    customer_id,
+    customer_name,
+    is_external_client,
+    client_email,
+    client_phone,
+    client_address,
+    client_notes,
+    lawyer_id,
+    next_hearing_or_step,
+    priority,
+    initial_note
+  } = req.body;
 
   let assignedLawyer = null;
   let custId = null;
   let custName = null;
+  let externalFlag = 0;
 
-  if (user.role === 'lawyer') {
-    assignedLawyer = await db.get('SELECT * FROM lawyer_profiles WHERE user_id = ?', user.id);
-    if (!customer_id) {
+  if (user.role === 'lawyer' || user.role === 'admin') {
+    if (lawyer_id) {
+      assignedLawyer = await db.get('SELECT * FROM lawyer_profiles WHERE user_id = ? OR id = ?', lawyer_id, lawyer_id);
+    } else if (user.role === 'lawyer') {
+      assignedLawyer = await db.get('SELECT * FROM lawyer_profiles WHERE user_id = ?', user.id);
+    }
+
+    const wantExternal = Boolean(is_external_client) || (!customer_id && Boolean(customer_name?.trim()));
+    if (wantExternal) {
+      if (!customer_name?.trim()) {
+        return res.status(400).json({ error: 'Client name is required for an unregistered/walk-in client.' });
+      }
+      externalFlag = 1;
+      custId = `ext_${Date.now()}`;
+      custName = customer_name.trim();
+    } else if (!customer_id) {
       const firstClient = user.firm_id
         ? await db.get('SELECT DISTINCT customer_id, customer_name FROM appointments WHERE lawyer_id = ? OR firm_id = ? LIMIT 1', user.id, user.firm_id)
         : await db.get('SELECT DISTINCT customer_id, customer_name FROM appointments WHERE lawyer_id = ? LIMIT 1', user.id);
-      custId = firstClient?.customer_id || user.id;
-      custName = customer_name || firstClient?.customer_name || `${user.firm_name || user.name} Internal`;
+      custId = firstClient?.customer_id || `ext_${Date.now()}`;
+      custName = customer_name || firstClient?.customer_name || `${user.firm_name || user.name} Client`;
+      externalFlag = firstClient?.customer_id ? 0 : 1;
     } else {
-      if (!(await hasAppointmentConnection(user.id, customer_id))) {
-        return res.status(403).json({ error: 'Client must have an appointment or existing matter with your chambers/firm.' });
+      if (user.role === 'lawyer' && !(await hasAppointmentConnection(user.id, customer_id))) {
+        return res.status(403).json({ error: 'Registered client must have an appointment or matter with your chambers, or switch to Walk-in / External Client mode.' });
       }
       const custObj = await db.get('SELECT * FROM users WHERE id = ?', customer_id);
       custId = customer_id;
@@ -80,11 +144,14 @@ router.post('/', requireAuth, asyncHandler(async (req, res) => {
   const firmName = assignedLawyer?.firm_name || user.firm_name || null;
 
   await db.run(
-    `INSERT INTO cases (id, title, category, customer_id, customer_name, lawyer_id, lawyer_name, firm_id, firm_name, status, priority, created_at, next_hearing_or_step)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO cases (
+       id, title, category, customer_id, customer_name, lawyer_id, lawyer_name, firm_id, firm_name,
+       status, priority, is_external_client, client_email, client_phone, client_address, client_notes,
+       is_archived, created_at, next_hearing_or_step
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
     caseId,
-    title || 'New Legal Matter',
-    category || 'General Litigation & Advisory',
+    (title || 'New Legal Matter').trim(),
+    (category || 'General Litigation & Advisory').trim(),
     custId,
     custName,
     assignedLawyer ? assignedLawyer.user_id : user.id,
@@ -93,58 +160,142 @@ router.post('/', requireAuth, asyncHandler(async (req, res) => {
     firmName,
     'active',
     priority || 'medium',
+    externalFlag,
+    (client_email || '').trim(),
+    (client_phone || '').trim(),
+    (client_address || '').trim(),
+    (client_notes || '').trim(),
     now,
     next_hearing_or_step || 'Initial document scrutinization & evidence collation'
   );
 
   await db.run(
-    `INSERT INTO case_events (id, case_id, actor, event_type, action, details, is_internal, timestamp)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO case_events (id, case_id, actor, event_type, action, details, is_internal, is_archived, timestamp)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`,
     `ev_${Date.now()}`,
     caseId,
     user.firm_role ? `${user.name} (${user.firm_role})` : user.name,
     'milestone',
-    'Case Docket Registered',
-    initial_note || 'Legal matter opened and logged into LegalConnect workspace.',
+    externalFlag ? 'Case Docket Registered (Walk-in Client)' : 'Case Docket Registered',
+    initial_note || (externalFlag ? `Opened directly for non-registered client ${custName}.` : 'Legal matter opened and logged into LegalConnect workspace.'),
     0,
     now
   );
+
+  await logAudit(user, 'case.created', 'case', caseId, `Opened case "${title || 'New Legal Matter'}" for ${custName}${externalFlag ? ' (External)' : ''}`, firmId);
 
   const io = getIO();
   if (io && firmId) io.to(`firm:${firmId}`).emit('firm:updated', { caseId });
 
   const created = await db.get('SELECT * FROM cases WHERE id = ?', caseId);
-  created.is_walled = Boolean(created.is_walled);
-  created.events = await db.all('SELECT * FROM case_events WHERE case_id = ? ORDER BY timestamp DESC', caseId);
-  res.status(201).json({ success: true, case: created });
+  res.status(201).json({ success: true, case: await hydrateCase(created, user) });
 }));
 
 router.patch('/:id', requireAuth, asyncHandler(async (req, res) => {
+  if (!canManageCase(req.user)) {
+    return res.status(403).json({ error: 'Only lawyers or administrators can update case management fields.' });
+  }
   const existing = await db.get('SELECT * FROM cases WHERE id = ?', req.params.id);
   if (!existing) return res.status(404).json({ error: 'Case not found' });
   if (!(await canUserAccessCase(req.user, existing))) return res.status(403).json({ error: 'Access denied to this case.' });
 
-  const { status, next_hearing_or_step, priority, is_walled, walled_allowed_ids } = req.body;
-  const newWalled = is_walled !== undefined && req.user.role === 'lawyer' ? (is_walled ? 1 : 0) : existing.is_walled;
-  const newAllowed = walled_allowed_ids !== undefined && req.user.role === 'lawyer'
+  const {
+    title,
+    category,
+    customer_name,
+    client_email,
+    client_phone,
+    client_address,
+    client_notes,
+    status,
+    next_hearing_or_step,
+    priority,
+    is_walled,
+    walled_allowed_ids,
+    is_archived
+  } = req.body;
+
+  const now = new Date().toISOString();
+  const nextStatus = status ?? existing.status;
+  const nextArchived = is_archived !== undefined ? (is_archived ? 1 : 0) : existing.is_archived;
+  const archivedAt = is_archived !== undefined
+    ? (is_archived ? now : null)
+    : existing.archived_at;
+  const closedAt = status !== undefined
+    ? (status === 'closed' ? (existing.closed_at || now) : null)
+    : existing.closed_at;
+
+  const newWalled = is_walled !== undefined ? (is_walled ? 1 : 0) : existing.is_walled;
+  const newAllowed = walled_allowed_ids !== undefined
     ? JSON.stringify(walled_allowed_ids)
     : existing.walled_allowed_ids_json;
 
   await db.run(
-    'UPDATE cases SET status = ?, next_hearing_or_step = ?, priority = ?, is_walled = ?, walled_allowed_ids_json = ? WHERE id = ?',
-    status ?? existing.status,
+    `UPDATE cases
+     SET title = ?, category = ?, customer_name = ?, client_email = ?, client_phone = ?,
+         client_address = ?, client_notes = ?, status = ?, next_hearing_or_step = ?,
+         priority = ?, is_walled = ?, walled_allowed_ids_json = ?,
+         is_archived = ?, archived_at = ?, closed_at = ?
+     WHERE id = ?`,
+    title !== undefined ? title.trim() : existing.title,
+    category !== undefined ? category.trim() : existing.category,
+    customer_name !== undefined ? customer_name.trim() : existing.customer_name,
+    client_email !== undefined ? client_email.trim() : (existing.client_email || ''),
+    client_phone !== undefined ? client_phone.trim() : (existing.client_phone || ''),
+    client_address !== undefined ? client_address.trim() : (existing.client_address || ''),
+    client_notes !== undefined ? client_notes.trim() : (existing.client_notes || ''),
+    nextStatus,
     next_hearing_or_step ?? existing.next_hearing_or_step,
     priority ?? existing.priority,
     newWalled,
     newAllowed,
+    nextArchived,
+    archivedAt,
+    closedAt,
     existing.id
   );
+
+  await logAudit(req.user, 'case.updated', 'case', existing.id, `Updated case status=${nextStatus}, archived=${Boolean(nextArchived)}`, existing.firm_id);
+
   const io = getIO();
   if (io && existing.firm_id) io.to(`firm:${existing.firm_id}`).emit('firm:updated', { caseId: existing.id });
   const updated = await db.get('SELECT * FROM cases WHERE id = ?', existing.id);
-  updated.is_walled = Boolean(updated.is_walled);
-  updated.events = await db.all('SELECT * FROM case_events WHERE case_id = ? ORDER BY timestamp DESC', existing.id);
-  res.json({ success: true, case: updated });
+  res.json({ success: true, case: await hydrateCase(updated, req.user) });
+}));
+
+// Soft-delete case (undoable via POST /:id/restore)
+router.delete('/:id', requireAuth, asyncHandler(async (req, res) => {
+  if (!canManageCase(req.user)) {
+    return res.status(403).json({ error: 'Only lawyers or administrators can delete cases.' });
+  }
+  const existing = await db.get('SELECT * FROM cases WHERE id = ?', req.params.id);
+  if (!existing) return res.status(404).json({ error: 'Case not found' });
+  if (!(await canUserAccessCase(req.user, existing))) return res.status(403).json({ error: 'Access denied to this case.' });
+
+  const now = new Date().toISOString();
+  await db.run('UPDATE cases SET deleted_at = ? WHERE id = ?', now, existing.id);
+  await logAudit(req.user, 'case.deleted', 'case', existing.id, `Soft-deleted case "${existing.title}"`, existing.firm_id);
+
+  const io = getIO();
+  if (io && existing.firm_id) io.to(`firm:${existing.firm_id}`).emit('firm:updated', { caseId: existing.id });
+  res.json({ success: true, id: existing.id, deleted_at: now });
+}));
+
+router.post('/:id/restore', requireAuth, asyncHandler(async (req, res) => {
+  if (!canManageCase(req.user)) {
+    return res.status(403).json({ error: 'Only lawyers or administrators can restore cases.' });
+  }
+  const existing = await db.get('SELECT * FROM cases WHERE id = ?', req.params.id);
+  if (!existing) return res.status(404).json({ error: 'Case not found' });
+  if (!(await canUserAccessCase(req.user, existing))) return res.status(403).json({ error: 'Access denied to this case.' });
+
+  await db.run('UPDATE cases SET deleted_at = NULL WHERE id = ?', existing.id);
+  await logAudit(req.user, 'case.restored', 'case', existing.id, `Restored case "${existing.title}"`, existing.firm_id);
+
+  const updated = await db.get('SELECT * FROM cases WHERE id = ?', existing.id);
+  const io = getIO();
+  if (io && existing.firm_id) io.to(`firm:${existing.firm_id}`).emit('firm:updated', { caseId: existing.id });
+  res.json({ success: true, case: await hydrateCase(updated, req.user) });
 }));
 
 router.post('/:id/events', requireAuth, asyncHandler(async (req, res) => {
@@ -154,7 +305,7 @@ router.post('/:id/events', requireAuth, asyncHandler(async (req, res) => {
   if (!(await canUserAccessCase(user, item))) return res.status(403).json({ error: 'Access denied to this case.' });
 
   const { action, details, event_type, is_internal } = req.body;
-  const internalFlag = user.role === 'lawyer' && is_internal ? 1 : 0;
+  const internalFlag = (user.role === 'lawyer' || user.role === 'admin') && is_internal ? 1 : 0;
   const ev = {
     id: `ev_${Date.now()}`,
     case_id: item.id,
@@ -163,18 +314,84 @@ router.post('/:id/events', requireAuth, asyncHandler(async (req, res) => {
     action: action || 'Procedural Update',
     details: details || '',
     is_internal: internalFlag,
+    is_archived: 0,
     timestamp: new Date().toISOString()
   };
 
   await db.run(
-    `INSERT INTO case_events (id, case_id, actor, event_type, action, details, is_internal, timestamp)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO case_events (id, case_id, actor, event_type, action, details, is_internal, is_archived, timestamp)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`,
     ev.id, ev.case_id, ev.actor, ev.event_type, ev.action, ev.details, ev.is_internal, ev.timestamp
   );
 
+  await logAudit(user, 'case_event.created', 'case_event', ev.id, `Added event "${ev.action}" to case ${item.id}`, item.firm_id);
   const updated = await db.get('SELECT * FROM cases WHERE id = ?', item.id);
-  updated.events = await db.all('SELECT * FROM case_events WHERE case_id = ? ORDER BY timestamp DESC', item.id);
-  res.status(201).json({ event: ev, case: updated });
+  res.status(201).json({ event: ev, case: await hydrateCase(updated, user) });
+}));
+
+router.patch('/:id/events/:eventId', requireAuth, asyncHandler(async (req, res) => {
+  const user = req.user;
+  if (!canManageCase(user)) return res.status(403).json({ error: 'Only lawyers or administrators can edit timeline entries.' });
+  const item = await db.get('SELECT * FROM cases WHERE id = ?', req.params.id);
+  if (!item) return res.status(404).json({ error: 'Case not found' });
+  if (!(await canUserAccessCase(user, item))) return res.status(403).json({ error: 'Access denied to this case.' });
+
+  const ev = await db.get('SELECT * FROM case_events WHERE id = ? AND case_id = ?', req.params.eventId, item.id);
+  if (!ev) return res.status(404).json({ error: 'Timeline entry not found' });
+
+  const { action, details, is_internal, is_archived } = req.body;
+  const now = new Date().toISOString();
+  const nextArchived = is_archived !== undefined ? (is_archived ? 1 : 0) : ev.is_archived;
+  const archivedAt = is_archived !== undefined ? (is_archived ? now : null) : ev.archived_at;
+
+  await db.run(
+    `UPDATE case_events
+     SET action = ?, details = ?, is_internal = ?, is_archived = ?, archived_at = ?, updated_at = ?
+     WHERE id = ?`,
+    action !== undefined ? action : ev.action,
+    details !== undefined ? details : ev.details,
+    is_internal !== undefined ? (is_internal ? 1 : 0) : ev.is_internal,
+    nextArchived,
+    archivedAt,
+    now,
+    ev.id
+  );
+
+  await logAudit(user, 'case_event.updated', 'case_event', ev.id, `Updated event (archived=${Boolean(nextArchived)})`, item.firm_id);
+  const updated = await db.get('SELECT * FROM cases WHERE id = ?', item.id);
+  res.json({ success: true, case: await hydrateCase(updated, user) });
+}));
+
+router.delete('/:id/events/:eventId', requireAuth, asyncHandler(async (req, res) => {
+  const user = req.user;
+  if (!canManageCase(user)) return res.status(403).json({ error: 'Only lawyers or administrators can delete timeline entries.' });
+  const item = await db.get('SELECT * FROM cases WHERE id = ?', req.params.id);
+  if (!item) return res.status(404).json({ error: 'Case not found' });
+  if (!(await canUserAccessCase(user, item))) return res.status(403).json({ error: 'Access denied to this case.' });
+
+  const ev = await db.get('SELECT * FROM case_events WHERE id = ? AND case_id = ?', req.params.eventId, item.id);
+  if (!ev) return res.status(404).json({ error: 'Timeline entry not found' });
+
+  const now = new Date().toISOString();
+  await db.run('UPDATE case_events SET deleted_at = ? WHERE id = ?', now, ev.id);
+  await logAudit(user, 'case_event.deleted', 'case_event', ev.id, `Soft-deleted event "${ev.action}"`, item.firm_id);
+
+  const updated = await db.get('SELECT * FROM cases WHERE id = ?', item.id);
+  res.json({ success: true, deleted_event_id: ev.id, case: await hydrateCase(updated, user) });
+}));
+
+router.post('/:id/events/:eventId/restore', requireAuth, asyncHandler(async (req, res) => {
+  const user = req.user;
+  if (!canManageCase(user)) return res.status(403).json({ error: 'Only lawyers or administrators can restore timeline entries.' });
+  const item = await db.get('SELECT * FROM cases WHERE id = ?', req.params.id);
+  if (!item) return res.status(404).json({ error: 'Case not found' });
+  if (!(await canUserAccessCase(user, item))) return res.status(403).json({ error: 'Access denied to this case.' });
+
+  await db.run('UPDATE case_events SET deleted_at = NULL WHERE id = ? AND case_id = ?', req.params.eventId, item.id);
+  await logAudit(user, 'case_event.restored', 'case_event', req.params.eventId, 'Restored timeline entry', item.firm_id);
+
+  const updated = await db.get('SELECT * FROM cases WHERE id = ?', item.id);
+  res.json({ success: true, case: await hydrateCase(updated, user) });
 }));
 
 router.post('/:id/notes', requireAuth, asyncHandler(async (req, res) => {
@@ -186,7 +403,7 @@ router.post('/:id/notes', requireAuth, asyncHandler(async (req, res) => {
   const { title, note, is_internal } = req.body;
   if (!note) return res.status(400).json({ error: 'Note content is required' });
 
-  const internalFlag = user.role === 'lawyer' && is_internal ? 1 : 0;
+  const internalFlag = (user.role === 'lawyer' || user.role === 'admin') && is_internal ? 1 : 0;
   const ev = {
     id: `ev_${Date.now()}`,
     case_id: item.id,
@@ -195,18 +412,19 @@ router.post('/:id/notes', requireAuth, asyncHandler(async (req, res) => {
     action: title ? `${internalFlag ? '[Internal] ' : ''}Note: ${title}` : (internalFlag ? '[Internal] Counsel Note' : 'Counsel Consultation Note'),
     details: note,
     is_internal: internalFlag,
+    is_archived: 0,
     timestamp: new Date().toISOString()
   };
 
   await db.run(
-    `INSERT INTO case_events (id, case_id, actor, event_type, action, details, is_internal, timestamp)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO case_events (id, case_id, actor, event_type, action, details, is_internal, is_archived, timestamp)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`,
     ev.id, ev.case_id, ev.actor, ev.event_type, ev.action, ev.details, ev.is_internal, ev.timestamp
   );
 
+  await logAudit(user, 'case_note.created', 'case_event', ev.id, `Added ${internalFlag ? 'confidential ' : ''}note to case ${item.id}`, item.firm_id);
   const updated = await db.get('SELECT * FROM cases WHERE id = ?', item.id);
-  updated.events = await db.all('SELECT * FROM case_events WHERE case_id = ? ORDER BY timestamp DESC', item.id);
-  res.status(201).json({ success: true, event: ev, case: updated });
+  res.status(201).json({ success: true, event: ev, case: await hydrateCase(updated, user) });
 }));
 
 export default router;

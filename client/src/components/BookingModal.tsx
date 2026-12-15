@@ -76,10 +76,10 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full overflow-hidden border border-gray-100">
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 p-2 sm:items-center sm:p-4">
+      <div className="max-h-[calc(100dvh-1rem)] w-full max-w-2xl overflow-y-auto rounded-2xl border border-gray-100 bg-white shadow-2xl sm:max-h-[calc(100dvh-2rem)]">
         {/* Header */}
-        <div className="bg-[#142D4E] text-white p-6 relative">
+        <div className="relative bg-[#142D4E] p-4 text-white sm:p-6">
           <button
             onClick={onClose}
             className="absolute top-5 right-5 text-gray-300 hover:text-white p-1 rounded-full hover:bg-white/10 transition-colors"
@@ -167,7 +167,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
               <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wide mb-2">
                 1. Select Consultation Mode
               </label>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 {['Video', 'Phone', 'In-Person'].map((mode) => (
                   <button
                     key={mode}

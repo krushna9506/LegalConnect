@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
-  Send, Paperclip, Phone, Video, Download, Archive, MessageSquare, Lock, Search,
+  Send, Paperclip, Phone, Video, Download, Archive, MessageSquare, Lock, Search, ArrowLeft,
   Users, UserCheck, Building2, Plus
 } from 'lucide-react';
 import { api } from '../services/api';
@@ -219,7 +219,7 @@ export const MessagesWorkspace: React.FC<MessagesWorkspaceProps> = ({
     : 'Private chat, file sharing, and voice or video calls with your clients.';
 
   return (
-    <div className="p-6 lg:p-8 h-[calc(100vh-4rem)] flex flex-col gap-5 max-w-7xl mx-auto">
+    <div className="mx-auto flex h-[calc(100dvh-9rem)] min-h-[20rem] w-full max-w-7xl flex-col gap-4 px-4 py-4 sm:gap-5 sm:px-6 sm:py-6 lg:h-[calc(100dvh-4rem)] lg:px-8 lg:py-8">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="text-2xl font-bold text-slate-900 tracking-tight">{pageHeading}</h2>
@@ -313,9 +313,9 @@ export const MessagesWorkspace: React.FC<MessagesWorkspaceProps> = ({
         </form>
       )}
 
-      <div className="flex-1 bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col md:flex-row overflow-hidden min-h-0">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-xs md:flex-row">
         {/* Left Thread List */}
-        <div className="w-full md:w-80 border-r border-slate-200 bg-slate-50/60 flex flex-col shrink-0">
+        <div className={`${selectedConvId ? 'hidden' : 'flex'} min-h-0 w-full flex-1 shrink-0 flex-col border-r border-slate-200 bg-slate-50/60 md:w-80 md:flex-none md:flex`}>
           <div className="p-3.5 border-b border-slate-200 space-y-2.5 bg-white">
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
@@ -434,11 +434,19 @@ export const MessagesWorkspace: React.FC<MessagesWorkspaceProps> = ({
         </div>
 
         {/* Right Chat Area */}
-        <div className="flex-1 flex flex-col bg-white min-w-0">
+        <div className={`${selectedConvId ? 'flex' : 'hidden'} min-h-0 min-w-0 flex-1 flex-col bg-white md:flex`}>
           {activeConversation && activeMeta ? (
             <>
-              <div className="p-4 border-b border-slate-200 flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2 border-b border-slate-200 p-3 sm:p-4">
                 <div className="flex items-center gap-3 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedConvId('')}
+                    aria-label="Back to conversations"
+                    className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 md:hidden"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                  </button>
                   <div
                     className={`w-9 h-9 rounded-full font-bold text-xs flex items-center justify-center shrink-0 ${
                       activeMeta.type === 'firm_group'

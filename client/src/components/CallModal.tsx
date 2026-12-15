@@ -159,10 +159,10 @@ export const CallModal: React.FC<CallModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-      <div className="bg-[#111827] text-white rounded-2xl border border-gray-800 shadow-2xl w-full max-w-xl overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/75 p-2 sm:items-center sm:p-4">
+      <div className="max-h-[calc(100dvh-1rem)] w-full max-w-xl overflow-y-auto rounded-2xl border border-gray-800 bg-[#111827] text-white shadow-2xl sm:max-h-[calc(100dvh-2rem)]">
         {/* Header */}
-        <div className="px-6 py-4 border-b border-gray-800 flex items-center justify-between">
+        <div className="flex items-center justify-between border-b border-gray-800 px-4 py-4 sm:px-6">
           <div className="flex items-center gap-2 text-xs text-emerald-400 font-semibold">
             <Shield className="w-4 h-4" />
             <span>End-to-End Encrypted Legal Call</span>
@@ -173,7 +173,7 @@ export const CallModal: React.FC<CallModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="p-6 flex flex-col items-center space-y-5">
+        <div className="flex flex-col items-center space-y-5 p-4 sm:p-6">
           {call.status === 'connected' && call.callType === 'video' ? (
             <div className="relative w-full h-64 bg-gray-900 rounded-xl overflow-hidden border border-gray-800 flex items-center justify-center">
               <video ref={remoteVideoRef} autoPlay playsInline className="w-full h-full object-cover" />

@@ -29,9 +29,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   const unreadCount = notifications.filter((n) => !n.is_read).length;
 
   return (
-    <header className="h-16 bg-white/95 backdrop-blur-sm border-b border-slate-200/80 px-6 lg:px-8 flex items-center justify-between gap-4 sticky top-0 z-30">
+    <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-white/95 px-3 backdrop-blur-sm sm:gap-4 sm:px-6 lg:px-8">
       {/* Search Input */}
-      <div className="flex-1 max-w-md">
+      <div className="min-w-0 max-w-md flex-1">
         <div className="relative">
           <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-2.5" />
           <input
@@ -103,7 +103,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
 
           {notifOpen && (
-            <div className="absolute right-0 mt-2 w-80 bg-white rounded-xl border border-gray-200 shadow-xl z-50 overflow-hidden">
+            <div className="absolute right-0 mt-2 w-[min(20rem,calc(100vw-1rem))] overflow-hidden rounded-xl border border-gray-200 bg-white shadow-xl z-50">
               <div className="p-3 border-b border-gray-100 flex items-center justify-between bg-gray-50">
                 <span className="text-xs font-bold text-gray-900">
                   Notifications ({unreadCount} unread)

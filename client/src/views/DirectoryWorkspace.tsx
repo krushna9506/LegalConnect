@@ -48,7 +48,7 @@ export const DirectoryWorkspace: React.FC<DirectoryWorkspaceProps> = ({
     });
 
     return (
-      <div className="p-6 lg:p-8 space-y-8 max-w-7xl mx-auto">
+      <div className="p-4 sm:p-6 lg:p-8 space-y-8 max-w-7xl mx-auto w-full">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-slate-200/80">
           <div>
             <h2 className="text-2xl font-bold text-slate-900 tracking-tight">My Clients</h2>
@@ -56,14 +56,14 @@ export const DirectoryWorkspace: React.FC<DirectoryWorkspaceProps> = ({
               Clients who booked a call or have an active case with {currentUser.firm_name || 'you'}.
             </p>
           </div>
-          <div className="relative">
+          <div className="relative w-full sm:w-auto">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Search your clients..."
-              className="text-xs pl-8 pr-3 py-2 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500 w-64"
+              className="w-full text-xs pl-8 pr-3 py-2 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500 sm:w-64"
             />
           </div>
         </div>
@@ -172,7 +172,7 @@ export const DirectoryWorkspace: React.FC<DirectoryWorkspaceProps> = ({
     });
 
   return (
-    <div className="p-6 lg:p-8 space-y-8 max-w-7xl mx-auto">
+    <div className="p-4 sm:p-6 lg:p-8 space-y-8 max-w-7xl mx-auto w-full">
       {/* Header & Filter Bar */}
       <div className="flex flex-col gap-5 pb-5 border-b border-slate-200/80">
         <div>
@@ -183,14 +183,14 @@ export const DirectoryWorkspace: React.FC<DirectoryWorkspaceProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="relative">
+          <div className="relative w-full sm:w-auto">
             <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-2.5" />
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Search name, firm, city, law..."
-              className="text-xs pl-8 pr-3 py-2 bg-white border border-gray-200 rounded-lg focus:outline-none focus:border-blue-500 w-52"
+              className="w-full text-xs pl-8 pr-3 py-2 bg-white border border-gray-200 rounded-lg focus:outline-none focus:border-blue-500 sm:w-52"
             />
           </div>
 

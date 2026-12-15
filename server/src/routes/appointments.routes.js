@@ -7,11 +7,10 @@ const router = Router();
 
 router.get('/', requireAuth, asyncHandler(async (req, res) => {
   const user = req.user;
-  if (user.role === 'admin') {
-    return res.status(403).json({ error: 'Private consultations are restricted to the client and assigned counsel.' });
-  }
   let rows = [];
-  if (user.role === 'customer') {
+  if (user.role === 'admin') {
+    rows = await db.all('SELECT * FROM appointments ORDER BY created_at DESC');
+  } else if (user.role === 'customer') {
     rows = await db.all('SELECT * FROM appointments WHERE customer_id = ? ORDER BY created_at DESC', user.id);
   } else if (user.role === 'lawyer') {
     if (user.status !== 'active') return res.json({ appointments: [] });

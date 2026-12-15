@@ -124,6 +124,9 @@ export interface CaseEvent {
   action: string;
   details: string;
   is_internal?: boolean | number;
+  is_archived?: boolean | number;
+  archived_at?: string | null;
+  updated_at?: string | null;
   timestamp: string;
 }
 
@@ -229,6 +232,11 @@ export interface LegalCase {
   category: string;
   customer_id: string;
   customer_name: string;
+  is_external_client?: boolean;
+  client_email?: string;
+  client_phone?: string;
+  client_address?: string;
+  client_notes?: string;
   lawyer_id: string;
   lawyer_name: string;
   firm_id?: string | null;
@@ -238,6 +246,9 @@ export interface LegalCase {
   status: 'active' | 'pending' | 'closed';
   priority?: string;
   is_walled?: boolean;
+  is_archived?: boolean;
+  archived_at?: string | null;
+  closed_at?: string | null;
   walled_allowed_ids?: string[];
   created_at: string;
   next_hearing_or_step: string;
@@ -255,6 +266,7 @@ export interface TaskItem {
   assigned_to_id?: string | null;
   assigned_to_name?: string | null;
   created_by_id: string;
+  is_client_visible?: boolean;
   due_date?: string | null;
   created_at: string;
 }
@@ -270,6 +282,8 @@ export interface DocumentItem {
   file_type: string;
   case_id?: string | null;
   firm_id?: string | null;
+  is_archived?: boolean;
+  archived_at?: string | null;
   shared_with: string[];
   uploaded_at: string;
 }
@@ -350,8 +364,28 @@ export const api = {
   },
 
   // Firm Endpoints
-  async getFirmMe() {
-    return apiFetch('/v1/firms/me');
+  async getFirmMe(firmId?: string) {
+    return apiFetch(`/v1/firms/me${firmId ? `?firm_id=${encodeURIComponent(firmId)}` : ''}`);
+  },
+
+  async updateFirmSettings(data: { name?: string; registration_no?: string; gstin?: string; address?: string; firm_id?: string }) {
+    return apiFetch('/v1/firms/me', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data)
+    });
+  },
+
+  async updateFirmMember(userId: string, data: { firm_role?: string; status?: 'active' | 'suspended' | 'unverified' }) {
+    return apiFetch(`/v1/firms/members/${userId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data)
+    });
+  },
+
+  async removeFirmMember(userId: string) {
+    return apiFetch(`/v1/firms/members/${userId}`, { method: 'DELETE' });
   },
 
   async assignAssociate(caseId: string, associateId: string) {
@@ -389,6 +423,10 @@ export const api = {
 
   async deleteTask(id: string) {
     return apiFetch(`/v1/tasks/${id}`, { method: 'DELETE' });
+  },
+
+  async restoreTask(id: string) {
+    return apiFetch(`/v1/tasks/${id}/restore`, { method: 'POST' });
   },
 
   // Lawyers Directory
@@ -443,6 +481,30 @@ export const api = {
 
   async getAdminVerifications() {
     return apiFetch('/v1/admin/verifications');
+  },
+
+  async getAdminOverview() {
+    return apiFetch('/v1/admin/overview');
+  },
+
+  async getAdminUsers() {
+    return apiFetch('/v1/admin/users');
+  },
+
+  async updateAdminUser(userId: string, data: { status?: string; role?: string; firm_role?: string }) {
+    return apiFetch(`/v1/admin/users/${userId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data)
+    });
+  },
+
+  async getAdminFirms() {
+    return apiFetch('/v1/admin/firms');
+  },
+
+  async getAdminAuditLogs() {
+    return apiFetch('/v1/admin/audit-logs');
   },
 
   async submitVerificationDecision(verifId: string, decision: 'approved' | 'rejected', reason?: string) {
@@ -524,6 +586,22 @@ export const api = {
     return apiFetch('/v1/documents');
   },
 
+  async updateDocument(docId: string, data: { title?: string; is_archived?: boolean }) {
+    return apiFetch(`/v1/documents/${docId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data)
+    });
+  },
+
+  async deleteDocument(docId: string) {
+    return apiFetch(`/v1/documents/${docId}`, { method: 'DELETE' });
+  },
+
+  async restoreDocument(docId: string) {
+    return apiFetch(`/v1/documents/${docId}/restore`, { method: 'POST' });
+  },
+
   async uploadFile(file: File, options?: { title?: string; case_id?: string; share_with_lawyer_id?: string }) {
     const formData = new FormData();
     formData.append('file', file);
@@ -563,12 +641,36 @@ export const api = {
     });
   },
 
+  async deleteCase(caseId: string) {
+    return apiFetch(`/v1/cases/${caseId}`, { method: 'DELETE' });
+  },
+
+  async restoreCase(caseId: string) {
+    return apiFetch(`/v1/cases/${caseId}/restore`, { method: 'POST' });
+  },
+
   async addCaseEvent(caseId: string, data: any) {
     return apiFetch(`/v1/cases/${caseId}/events`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
     });
+  },
+
+  async updateCaseEvent(caseId: string, eventId: string, data: { action?: string; details?: string; is_internal?: boolean; is_archived?: boolean }) {
+    return apiFetch(`/v1/cases/${caseId}/events/${eventId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data)
+    });
+  },
+
+  async deleteCaseEvent(caseId: string, eventId: string) {
+    return apiFetch(`/v1/cases/${caseId}/events/${eventId}`, { method: 'DELETE' });
+  },
+
+  async restoreCaseEvent(caseId: string, eventId: string) {
+    return apiFetch(`/v1/cases/${caseId}/events/${eventId}/restore`, { method: 'POST' });
   },
 
   async addCaseNote(caseId: string, data: { title?: string; note: string; is_internal?: boolean }) {

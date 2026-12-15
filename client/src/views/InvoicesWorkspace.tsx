@@ -8,7 +8,7 @@ interface InvoicesWorkspaceProps {
 
 export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({ payments }) => {
   return (
-    <div className="p-6 lg:p-8 space-y-8 max-w-7xl mx-auto">
+    <div className="p-4 sm:p-6 lg:p-8 space-y-8 max-w-7xl mx-auto w-full">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-slate-200/80">
         <div>
           <h2 className="text-2xl font-bold text-slate-900 tracking-tight">Payments &amp; Receipts</h2>
@@ -25,8 +25,9 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({ payments }
           <p className="text-xs text-gray-500">Receipts are created automatically when you book a call or file a complaint.</p>
         </div>
       ) : (
-        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
-          <table className="w-full text-left text-xs">
+        <div className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
+          <div className="overflow-x-auto">
+          <table className="w-full min-w-[720px] text-left text-xs">
             <thead className="bg-gray-50 text-gray-600 border-b border-gray-200">
               <tr>
                 <th className="p-4 font-semibold">Receipt #</th>
@@ -68,6 +69,7 @@ export const InvoicesWorkspace: React.FC<InvoicesWorkspaceProps> = ({ payments }
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
     </div>

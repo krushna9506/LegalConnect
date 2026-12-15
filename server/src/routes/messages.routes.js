@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { db } from '../db/database.js';
 import { requireAuth, asyncHandler } from '../middleware/auth.middleware.js';
 import { hasAppointmentConnection } from '../utils/permissions.js';
+import { canAccessConversation } from '../utils/access-control.js';
 import { createNotification, getIO } from '../services/notifications.js';
 
 const router = Router();
@@ -41,32 +42,6 @@ async function ensureDefaultFirmGroup(user) {
      VALUES (?, ?, 'system', 'LegalConnect Concierge', ?, ?, 'delivered')`,
     `msg_${Date.now()}`, convId, intro, now
   );
-}
-
-function canAccessConversation(user, conv) {
-  if (!user || !conv || user.role === 'admin') return false;
-  const chType = conv.channel_type || 'client_lawyer';
-
-  if (chType === 'firm_group') {
-    return user.role === 'lawyer' && user.practice_type === 'firm' && Boolean(user.firm_id) && conv.firm_id === user.firm_id;
-  }
-  if (chType === 'firm_dm') {
-    return (
-      user.role === 'lawyer' &&
-      user.practice_type === 'firm' &&
-      Boolean(user.firm_id) &&
-      conv.firm_id === user.firm_id &&
-      (conv.customer_id === user.id || conv.lawyer_id === user.id)
-    );
-  }
-
-  // client_lawyer
-  if (user.role === 'customer') return conv.customer_id === user.id;
-  if (user.role === 'lawyer') {
-    if (conv.lawyer_id === user.id) return true;
-    if (user.practice_type === 'firm' && user.firm_id && conv.firm_id === user.firm_id) return true;
-  }
-  return false;
 }
 
 async function getConversationsForUser(user) {
@@ -113,7 +88,18 @@ async function getConversationsForUser(user) {
 
 router.get('/', requireAuth, asyncHandler(async (req, res) => {
   if (req.user.role === 'admin') {
-    return res.status(403).json({ error: 'Private attorney-client and firm communications are strictly confidential.' });
+    const allConvs = await db.all('SELECT * FROM conversations ORDER BY last_message_at DESC');
+    const hydrated = [];
+    for (const c of allConvs) {
+      const messages = await db.all('SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at ASC', c.id);
+      hydrated.push({
+        ...c,
+        channel_type: c.channel_type || 'client_lawyer',
+        archived_by: JSON.parse(c.archived_by_json || '[]'),
+        messages
+      });
+    }
+    return res.json({ conversations: hydrated });
   }
   const conversations = await getConversationsForUser(req.user);
   res.json({ conversations });

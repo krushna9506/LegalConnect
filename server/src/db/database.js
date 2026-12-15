@@ -501,10 +501,29 @@ async function initSchema() {
 
   await ensureCol('cases', 'is_walled', 'INTEGER NOT NULL DEFAULT 0');
   await ensureCol('cases', 'walled_allowed_ids_json', "TEXT NOT NULL DEFAULT '[]'");
+  await ensureCol('cases', 'is_external_client', 'INTEGER NOT NULL DEFAULT 0');
+  await ensureCol('cases', 'client_email', "TEXT NOT NULL DEFAULT ''");
+  await ensureCol('cases', 'client_phone', "TEXT NOT NULL DEFAULT ''");
+  await ensureCol('cases', 'client_address', "TEXT NOT NULL DEFAULT ''");
+  await ensureCol('cases', 'client_notes', "TEXT NOT NULL DEFAULT ''");
+  await ensureCol('cases', 'is_archived', 'INTEGER NOT NULL DEFAULT 0');
+  await ensureCol('cases', 'archived_at', 'TEXT');
+  await ensureCol('cases', 'closed_at', 'TEXT');
+  await ensureCol('cases', 'deleted_at', 'TEXT');
   await ensureCol('case_events', 'is_internal', 'INTEGER NOT NULL DEFAULT 0');
+  await ensureCol('case_events', 'is_archived', 'INTEGER NOT NULL DEFAULT 0');
+  await ensureCol('case_events', 'archived_at', 'TEXT');
+  await ensureCol('case_events', 'updated_at', 'TEXT');
+  await ensureCol('case_events', 'deleted_at', 'TEXT');
+  await ensureCol('documents', 'is_archived', 'INTEGER NOT NULL DEFAULT 0');
+  await ensureCol('documents', 'archived_at', 'TEXT');
+  await ensureCol('documents', 'deleted_at', 'TEXT');
   await ensureCol('tasks', 'is_client_visible', 'INTEGER NOT NULL DEFAULT 1');
+  await ensureCol('tasks', 'deleted_at', 'TEXT');
   await ensureCol('conversations', 'channel_type', "TEXT NOT NULL DEFAULT 'client_lawyer'");
   await ensureCol('conversations', 'channel_title', "TEXT NOT NULL DEFAULT ''");
+  await ensureCol('audit_logs', 'firm_id', 'TEXT');
+  await ensureCol('audit_logs', 'details', "TEXT NOT NULL DEFAULT ''");
 }
 
 async function seedDatabase() {

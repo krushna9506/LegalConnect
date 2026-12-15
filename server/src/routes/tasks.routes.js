@@ -2,71 +2,114 @@ import { Router } from 'express';
 import { db } from '../db/database.js';
 import { requireAuth, asyncHandler } from '../middleware/auth.middleware.js';
 import { canUserAccessCase } from '../utils/permissions.js';
+import { canAccessTask, canAssignTaskTo } from '../utils/access-control.js';
 import { createNotification, getIO } from '../services/notifications.js';
+import { logAudit } from '../services/audit.js';
 
 const router = Router();
+const TASK_STATUSES = new Set(['todo', 'in_progress', 'review', 'completed']);
+const TASK_PRIORITIES = new Set(['low', 'medium', 'high', 'urgent']);
+
+async function authorizeTask(user, task, action) {
+  const taskCase = task.case_id
+    ? await db.get('SELECT * FROM cases WHERE id = ?', task.case_id)
+    : null;
+  const hasCaseAccess = Boolean(taskCase && await canUserAccessCase(user, taskCase));
+  return {
+    allowed: canAccessTask(user, task, hasCaseAccess, action),
+    taskCase
+  };
+}
+
+function emitTaskUpdated(task) {
+  const io = getIO();
+  if (!io) return;
+
+  const userIds = new Set([task.created_by_id, task.assigned_to_id].filter(Boolean));
+  for (const userId of userIds) {
+    io.to(`user:${userId}`).emit('task:updated', { taskId: task.id });
+  }
+  if (task.firm_id) io.to(`firm:${task.firm_id}`).emit('task:updated', { taskId: task.id });
+}
 
 router.get('/', requireAuth, asyncHandler(async (req, res) => {
   const user = req.user;
-  let rows = [];
+  const includeDeleted = req.query.include_deleted === 'true' && (user.role === 'admin' || user.role === 'lawyer');
+  const delCond = includeDeleted ? '' : 'AND deleted_at IS NULL';
+  const delCondT = includeDeleted ? '' : 'AND t.deleted_at IS NULL';
+
+  let rawRows = [];
   if (user.role === 'admin') {
-    return res.status(403).json({ error: 'Private case tasks are confidential.' });
+    rawRows = await db.all(`SELECT * FROM tasks WHERE 1=1 ${delCond} ORDER BY created_at DESC`);
   } else if (user.role === 'lawyer' && user.practice_type === 'firm' && user.firm_id) {
-    const rawRows = await db.all(
-      'SELECT * FROM tasks WHERE firm_id = ? OR created_by_id = ? OR assigned_to_id = ? ORDER BY created_at DESC',
+    rawRows = await db.all(
+      `SELECT * FROM tasks WHERE (firm_id = ? OR created_by_id = ? OR assigned_to_id = ?) ${delCond} ORDER BY created_at DESC`,
       user.firm_id, user.id, user.id
     );
-    for (const t of rawRows) {
-      if (!t.case_id) {
-        rows.push(t);
-        continue;
-      }
-      const c = await db.get('SELECT * FROM cases WHERE id = ?', t.case_id);
-      if (!c || await canUserAccessCase(user, c)) {
-        rows.push(t);
-      }
-    }
   } else if (user.role === 'lawyer') {
-    rows = await db.all(
+    rawRows = await db.all(
       `SELECT t.* FROM tasks t
        LEFT JOIN cases c ON c.id = t.case_id
-       WHERE t.created_by_id = ? OR t.assigned_to_id = ? OR c.lawyer_id = ?
+       WHERE (t.created_by_id = ? OR t.assigned_to_id = ? OR c.lawyer_id = ?) ${delCondT}
        ORDER BY t.created_at DESC`,
       user.id, user.id, user.id
     );
-  } else {
-    rows = await db.all(
+  } else if (user.role === 'customer') {
+    rawRows = await db.all(
       `SELECT t.* FROM tasks t
        LEFT JOIN cases c ON c.id = t.case_id
-       WHERE (t.created_by_id = ? OR c.customer_id = ?) AND t.is_client_visible = 1
+       WHERE (t.created_by_id = ? OR c.customer_id = ?) AND t.is_client_visible = 1 ${delCondT}
        ORDER BY t.created_at DESC`,
       user.id, user.id
     );
+  } else {
+    return res.status(403).json({ error: 'Task access is restricted.' });
+  }
+
+  const rows = [];
+  for (const task of rawRows) {
+    const { allowed } = await authorizeTask(user, task, 'read');
+    if (allowed) rows.push(task);
   }
   res.json({ tasks: rows });
 }));
 
 router.post('/', requireAuth, asyncHandler(async (req, res) => {
   const user = req.user;
-  if (user.role === 'admin') return res.status(403).json({ error: 'Admins cannot manage case tasks.' });
+  if (user.role !== 'customer' && user.role !== 'lawyer' && user.role !== 'admin') {
+    return res.status(403).json({ error: 'Access denied.' });
+  }
   const { case_id, title, description, priority, assigned_to_id, due_date, status, is_client_visible } = req.body;
   if (!title || !title.trim()) return res.status(400).json({ error: 'Task title is required' });
+  if (status !== undefined && !TASK_STATUSES.has(status)) {
+    return res.status(400).json({ error: 'Invalid task status.' });
+  }
+  if (priority !== undefined && !TASK_PRIORITIES.has(priority)) {
+    return res.status(400).json({ error: 'Invalid task priority.' });
+  }
 
-  let firmId = user.firm_id || null;
+  let taskCase = null;
+  let firmId = user.role === 'lawyer' && user.practice_type === 'firm' ? user.firm_id || null : null;
   if (case_id) {
-    const c = await db.get('SELECT * FROM cases WHERE id = ?', case_id);
-    if (!c || !(await canUserAccessCase(user, c))) return res.status(403).json({ error: 'Access denied to this case.' });
-    if (c.firm_id) firmId = c.firm_id;
+    taskCase = await db.get('SELECT * FROM cases WHERE id = ?', case_id);
+    if (!taskCase || !(await canUserAccessCase(user, taskCase))) {
+      return res.status(403).json({ error: 'Access denied to this case.' });
+    }
+    if (taskCase.firm_id) firmId = taskCase.firm_id;
   }
 
   let assigneeName = null;
   if (assigned_to_id) {
-    const u = await db.get('SELECT id, name, firm_id FROM users WHERE id = ?', assigned_to_id);
-    if (!u) return res.status(404).json({ error: 'Assignee user not found.' });
-    if (u.id !== user.id && (!user.firm_id || u.firm_id !== user.firm_id)) {
+    const assignee = await db.get(
+      'SELECT id, name, role, firm_id, firm_role, practice_type FROM users WHERE id = ?',
+      assigned_to_id
+    );
+    if (!assignee) return res.status(404).json({ error: 'Assignee user not found.' });
+    const assigneeCanAccessCase = !taskCase || await canUserAccessCase(assignee, taskCase);
+    if (!canAssignTaskTo(user, assignee, assigneeCanAccessCase)) {
       return res.status(403).json({ error: 'Cannot assign tasks outside your law firm.' });
     }
-    assigneeName = u.name;
+    assigneeName = assignee.name;
   }
 
   const clientVisible = user.role === 'lawyer' && is_client_visible === false ? 0 : 1;
@@ -96,29 +139,39 @@ router.post('/', requireAuth, asyncHandler(async (req, res) => {
   if (task.assigned_to_id && task.assigned_to_id !== user.id) {
     await createNotification(task.assigned_to_id, 'task', 'New Task Assigned', `${user.name} assigned "${task.title}" to you.`, firmId ? 'firm' : 'cases');
   }
-  const io = getIO();
-  if (io && firmId) io.to(`firm:${firmId}`).emit('task:updated', task);
+  emitTaskUpdated(task);
 
   res.status(201).json({ success: true, task });
 }));
 
 router.patch('/:id', requireAuth, asyncHandler(async (req, res) => {
+  const user = req.user;
   const existing = await db.get('SELECT * FROM tasks WHERE id = ?', req.params.id);
   if (!existing) return res.status(404).json({ error: 'Task not found' });
 
-  if (existing.case_id) {
-    const c = await db.get('SELECT * FROM cases WHERE id = ?', existing.case_id);
-    if (c && !(await canUserAccessCase(req.user, c))) return res.status(403).json({ error: 'Access denied' });
-  } else if (existing.firm_id && req.user.firm_id !== existing.firm_id && existing.created_by_id !== req.user.id) {
-    return res.status(403).json({ error: 'Access denied' });
-  }
+  const { allowed, taskCase } = await authorizeTask(user, existing, 'write');
+  if (!allowed) return res.status(403).json({ error: 'Access denied to this task.' });
 
   const { status, priority, assigned_to_id, title, description, due_date } = req.body;
+  if (status !== undefined && !TASK_STATUSES.has(status)) {
+    return res.status(400).json({ error: 'Invalid task status.' });
+  }
+  if (priority !== undefined && !TASK_PRIORITIES.has(priority)) {
+    return res.status(400).json({ error: 'Invalid task priority.' });
+  }
+
   const assigneeId = assigned_to_id !== undefined ? assigned_to_id : existing.assigned_to_id;
   let assigneeName = existing.assigned_to_name;
   if (assigned_to_id !== undefined) {
-    const u = assigned_to_id ? await db.get('SELECT name FROM users WHERE id = ?', assigned_to_id) : null;
-    assigneeName = u ? u.name : null;
+    const assignee = assigned_to_id
+      ? await db.get('SELECT id, name, role, firm_id, firm_role, practice_type FROM users WHERE id = ?', assigned_to_id)
+      : null;
+    if (assigned_to_id && !assignee) return res.status(404).json({ error: 'Assignee user not found.' });
+    const assigneeCanAccessCase = !taskCase || !assignee || await canUserAccessCase(assignee, taskCase);
+    if (assignee && !canAssignTaskTo(user, assignee, assigneeCanAccessCase)) {
+      return res.status(403).json({ error: 'Cannot assign tasks outside your law firm.' });
+    }
+    assigneeName = assignee ? assignee.name : null;
   }
 
   await db.run(
@@ -136,34 +189,38 @@ router.patch('/:id', requireAuth, asyncHandler(async (req, res) => {
   );
 
   const updated = await db.get('SELECT * FROM tasks WHERE id = ?', existing.id);
-  const io = getIO();
-  if (io && updated.firm_id) io.to(`firm:${updated.firm_id}`).emit('task:updated', updated);
+  emitTaskUpdated(updated);
   res.json({ success: true, task: updated });
 }));
 
 router.delete('/:id', requireAuth, asyncHandler(async (req, res) => {
   const user = req.user;
-  if (user.role === 'admin') return res.status(403).json({ error: 'Admins cannot delete practice tasks.' });
   const existing = await db.get('SELECT * FROM tasks WHERE id = ?', req.params.id);
   if (!existing) return res.status(404).json({ error: 'Task not found' });
 
-  if (existing.case_id) {
-    const c = await db.get('SELECT * FROM cases WHERE id = ?', existing.case_id);
-    if (c && !(await canUserAccessCase(user, c))) return res.status(403).json({ error: 'Access denied to this task.' });
-    if (user.role === 'customer' && existing.created_by_id !== user.id) {
-      return res.status(403).json({ error: 'Clients can only delete their own tasks.' });
-    }
-  } else {
-    const isFirmSame = Boolean(user.firm_id && existing.firm_id === user.firm_id && user.role === 'lawyer');
-    if (existing.created_by_id !== user.id && existing.assigned_to_id !== user.id && !isFirmSame) {
-      return res.status(403).json({ error: 'Access denied to delete this task.' });
-    }
-  }
+  const { allowed } = await authorizeTask(user, existing, 'write');
+  if (!allowed) return res.status(403).json({ error: 'Access denied to delete this task.' });
 
-  await db.run('DELETE FROM tasks WHERE id = ?', existing.id);
-  const io = getIO();
-  if (io && existing.firm_id) io.to(`firm:${existing.firm_id}`).emit('task:updated', { id: existing.id, deleted: true });
-  res.json({ success: true });
+  const now = new Date().toISOString();
+  await db.run('UPDATE tasks SET deleted_at = ? WHERE id = ?', now, existing.id);
+  await logAudit(user, 'task.deleted', 'task', existing.id, `Soft-deleted task "${existing.title}"`, existing.firm_id);
+  emitTaskUpdated(existing);
+  res.json({ success: true, id: existing.id, deleted_at: now });
+}));
+
+router.post('/:id/restore', requireAuth, asyncHandler(async (req, res) => {
+  const user = req.user;
+  const existing = await db.get('SELECT * FROM tasks WHERE id = ?', req.params.id);
+  if (!existing) return res.status(404).json({ error: 'Task not found' });
+
+  const { allowed } = await authorizeTask(user, existing, 'write');
+  if (!allowed) return res.status(403).json({ error: 'Access denied to restore this task.' });
+
+  await db.run('UPDATE tasks SET deleted_at = NULL WHERE id = ?', existing.id);
+  await logAudit(user, 'task.restored', 'task', existing.id, `Restored task "${existing.title}"`, existing.firm_id);
+  const updated = await db.get('SELECT * FROM tasks WHERE id = ?', existing.id);
+  emitTaskUpdated(updated);
+  res.json({ success: true, task: updated });
 }));
 
 export default router;

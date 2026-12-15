@@ -31,7 +31,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
   // ADMIN GOVERNANCE DASHBOARD
   if (currentUser.role === 'admin') {
     return (
-      <div className="p-6 lg:p-8 space-y-8 max-w-7xl mx-auto">
+      <div className="p-4 sm:p-6 lg:p-8 space-y-8 max-w-7xl mx-auto w-full">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-slate-200/80">
           <div>
             <div className="flex items-center gap-2">
@@ -53,17 +53,17 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
-          <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-xs">
+          <div className="bg-white p-4 sm:p-6 rounded-2xl border border-slate-200/80 shadow-xs">
             <span className="text-xs text-slate-500 font-medium">Pending Approvals</span>
             <div className="text-3xl font-bold text-amber-600 mt-2 tabular-nums tracking-tight">{pendingVerifs.length}</div>
             <span className="text-[11px] text-slate-400 mt-1.5 block">Waiting for review</span>
           </div>
-          <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-xs">
+          <div className="bg-white p-4 sm:p-6 rounded-2xl border border-slate-200/80 shadow-xs">
             <span className="text-xs text-slate-500 font-medium">Approved Lawyers</span>
             <div className="text-3xl font-bold text-emerald-600 mt-2 tabular-nums tracking-tight">{lawyers.length}</div>
             <span className="text-[11px] text-slate-400 mt-1.5 block">Visible to clients</span>
           </div>
-          <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-xs">
+          <div className="bg-white p-4 sm:p-6 rounded-2xl border border-slate-200/80 shadow-xs">
             <span className="text-xs text-slate-500 font-medium">Total Applications</span>
             <div className="text-3xl font-bold text-slate-900 mt-2 tabular-nums tracking-tight">{verifications.length}</div>
             <span className="text-[11px] text-slate-400 mt-1.5 block">All Bar Council submissions</span>
@@ -74,7 +74,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
   }
 
   return (
-    <div className="p-6 lg:p-8 space-y-8 max-w-7xl mx-auto">
+    <div className="p-4 sm:p-6 lg:p-8 space-y-8 max-w-7xl mx-auto w-full">
       {/* Page Header — clean editorial hierarchy without boxed card noise */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-slate-200/80">
         <div>
@@ -109,8 +109,8 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
       </div>
 
       {/* KPI Stat Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-5">
-        <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-xs">
+      <div className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-4">
+        <div className="bg-white p-4 sm:p-6 rounded-2xl border border-slate-200/80 shadow-xs">
           <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
             <span>Active Cases</span>
             <Briefcase className="w-4 h-4 text-blue-600" />

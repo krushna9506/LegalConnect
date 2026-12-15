@@ -240,7 +240,7 @@ export const LegalResearchWorkspace: React.FC<LegalResearchWorkspaceProps> = ({
   };
 
   return (
-    <div className="p-6 lg:p-8 h-[calc(100vh-4rem)] flex flex-col gap-5 max-w-7xl mx-auto">
+    <div className="mx-auto flex h-[calc(100dvh-9rem)] min-h-[20rem] w-full max-w-7xl flex-col gap-4 px-4 py-4 sm:gap-5 sm:px-6 sm:py-6 lg:h-[calc(100dvh-4rem)] lg:px-8 lg:py-8">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>

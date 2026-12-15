@@ -23,7 +23,7 @@ export async function getFirmWithMembers(firmId) {
             COALESCE(lp.specializations_json, '["General Practice"]') as specializations_json
      FROM users u
      LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id
-     WHERE u.firm_id = ?`,
+     WHERE u.firm_id = ? AND u.role = 'lawyer'`,
     firmId
   );
 
@@ -102,6 +102,7 @@ export async function hasAppointmentConnection(userAId, userBId) {
 
 export async function canUserAccessCase(user, caseRow) {
   if (!user || !caseRow) return false;
+  if (user.role === 'admin') return true;
   if (user.role === 'customer') return caseRow.customer_id === user.id;
   if (user.role === 'lawyer') {
     if (caseRow.is_walled) {
@@ -123,6 +124,7 @@ export async function canUserAccessCase(user, caseRow) {
 
 export async function canUserAccessDocument(user, docRow) {
   if (!user || !docRow) return false;
+  if (user.role === 'admin') return true;
   if (docRow.owner_id === user.id) return true;
   if (docRow.case_id) {
     const c = await db.get('SELECT * FROM cases WHERE id = ?', docRow.case_id);
@@ -144,6 +146,7 @@ export async function canUserAccessDocument(user, docRow) {
 
 export function canUserAccessPayment(user, paymentRow) {
   if (!user || !paymentRow) return false;
+  if (user.role === 'admin') return true;
   if (user.role === 'customer') return paymentRow.customer_id === user.id;
   if (user.role === 'lawyer') {
     if (paymentRow.lawyer_id === user.id) return true;

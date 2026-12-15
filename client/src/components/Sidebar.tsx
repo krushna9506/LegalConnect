@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
-  LayoutDashboard, Calendar, MessageSquare, Users, Briefcase,
-  FileText, CreditCard, ShieldCheck, Building2, LogOut, Scale, AlertCircle, Sparkles
+  LayoutDashboard, Calendar, MessageSquare, Users, Briefcase, Menu, X,
+  FileText, CreditCard, ShieldCheck, Building2, LogOut, Scale, AlertCircle, Sparkles, CheckSquare
 } from 'lucide-react';
 import type { User } from '../services/api';
+import { canAccessWorkspace } from '../roleAccess';
 
 interface NavItem {
   id: string;
@@ -29,6 +30,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   pendingVerifCount = 0,
   onLogout
 }) => {
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const mainNav: NavItem[] = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   ];
@@ -39,14 +41,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   if (currentUser.role === 'admin') {
     appNav.push(
-      { id: 'verifications', label: 'Lawyer Approvals', icon: ShieldCheck, badge: pendingVerifCount },
-      { id: 'complaints', label: 'Complaints Board', icon: AlertCircle }
+      { id: 'verifications', label: 'Admin Console', icon: ShieldCheck, badge: pendingVerifCount },
+      { id: 'firm', label: 'Law Firms', icon: Building2 },
+      { id: 'cases', label: 'All Cases', icon: Briefcase },
+      { id: 'tasks', label: 'Task Board', icon: CheckSquare },
+      { id: 'complaints', label: 'Complaints', icon: AlertCircle },
+      { id: 'calendar', label: 'Appointments', icon: Calendar },
+      { id: 'messages', label: 'Messages', icon: MessageSquare, badge: unreadCount }
+    );
+    extraNav.push(
+      { id: 'documents', label: 'Files & Docs', icon: FileText },
+      { id: 'invoices', label: 'Payments & Bills', icon: CreditCard }
     );
   } else {
     if (currentUser.role === 'lawyer' && currentUser.practice_type === 'firm') {
       appNav.push({ id: 'firm', label: 'Law Firm Team', icon: Building2 });
     }
     if (currentUser.role === 'lawyer') {
+      appNav.push({ id: 'tasks', label: 'My Task Board', icon: CheckSquare });
       appNav.push({ id: 'research', label: 'AI Legal Help', icon: Sparkles });
     }
     appNav.push(
@@ -61,9 +73,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
       { id: 'invoices', label: 'Payments & Bills', icon: CreditCard }
     );
   }
+  const visibleAppNav = appNav.filter((item) => canAccessWorkspace(currentUser, item.id));
+  const visibleExtraNav = extraNav.filter((item) => canAccessWorkspace(currentUser, item.id));
+  const allNav = [...mainNav, ...visibleAppNav, ...visibleExtraNav];
+  const mobilePrimaryIds = currentUser.role === 'admin'
+    ? ['dashboard', 'verifications', 'complaints']
+    : currentUser.role === 'lawyer'
+    ? ['dashboard', 'cases', 'messages', 'tasks']
+    : ['dashboard', 'cases', 'messages', 'calendar'];
+  const mobilePrimaryNav = mobilePrimaryIds
+    .map((id) => allNav.find((item) => item.id === id))
+    .filter((item): item is NavItem => Boolean(item));
+  const mobileMoreNav = allNav.filter((item) => !mobilePrimaryIds.includes(item.id));
 
   return (
-    <aside className="w-64 bg-[#111827] text-gray-300 flex flex-col justify-between shrink-0 min-h-screen border-r border-gray-800 select-none">
+    <>
+    <aside className="hidden h-full w-64 shrink-0 select-none flex-col justify-between overflow-y-auto border-r border-gray-800 bg-[#111827] text-gray-300 lg:flex">
       <div>
         <div className="h-16 flex items-center px-6 border-b border-gray-800/80 gap-3">
           <div className="w-9 h-9 rounded-lg bg-blue-600 flex items-center justify-center text-white shadow-md font-bold">
@@ -115,7 +140,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {currentUser.role === 'admin' ? 'ADMIN TOOLS' : 'YOUR WORKSPACE'}
             </div>
             <div className="space-y-1">
-              {appNav.map((item) => {
+              {visibleAppNav.map((item) => {
                 const Icon = item.icon;
                 const isActive = currentTab === item.id;
                 return (
@@ -143,11 +168,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           </div>
 
-          {extraNav.length > 0 && (
+          {visibleExtraNav.length > 0 && (
             <div>
               <div className="px-3 mb-2 text-[10px] font-bold text-slate-500 uppercase tracking-[0.08em]">FILES &amp; BILLING</div>
               <div className="space-y-1">
-                {extraNav.map((item) => {
+                {visibleExtraNav.map((item) => {
                   const Icon = item.icon;
                   const isActive = currentTab === item.id;
                   return (
@@ -199,5 +224,91 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>
       </div>
     </aside>
+    <nav
+      aria-label="Primary navigation"
+      className="fixed inset-x-0 bottom-0 z-40 flex items-stretch justify-around border-t border-slate-200 bg-white/95 px-1 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] shadow-[0_-8px_24px_rgba(15,23,42,0.08)] backdrop-blur lg:hidden"
+    >
+      {mobilePrimaryNav.map((item) => {
+        const Icon = item.icon;
+        const active = currentTab === item.id;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setCurrentTab(item.id)}
+            aria-current={active ? 'page' : undefined}
+            className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1 text-[10px] font-semibold ${
+              active ? 'text-blue-700' : 'text-slate-500'
+            }`}
+          >
+            <Icon className="h-5 w-5" />
+            <span className="max-w-full truncate">{item.label}</span>
+          </button>
+        );
+      })}
+      <button
+        type="button"
+        onClick={() => setMobileMenuOpen(true)}
+        aria-expanded={mobileMenuOpen}
+        aria-haspopup="dialog"
+        className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1 text-[10px] font-semibold ${
+          mobileMenuOpen ? 'text-blue-700' : 'text-slate-500'
+        }`}
+      >
+        <Menu className="h-5 w-5" />
+        <span>More</span>
+      </button>
+    </nav>
+    {mobileMenuOpen && (
+      <div
+        className="fixed inset-0 z-50 bg-slate-950/40 lg:hidden"
+        onClick={() => setMobileMenuOpen(false)}
+      >
+        <section
+          role="dialog"
+          aria-modal="true"
+          aria-label="More navigation"
+          className="absolute inset-x-0 bottom-0 rounded-t-2xl bg-white p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-2xl"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-sm font-bold text-slate-900">More</h2>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(false)}
+              aria-label="Close navigation"
+              className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-2 max-h-[65vh] overflow-y-auto">
+            {mobileMoreNav.map((item) => {
+              const Icon = item.icon;
+              const active = currentTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setCurrentTab(item.id);
+                    setMobileMenuOpen(false);
+                  }}
+                  className={`flex min-h-12 items-center gap-3 rounded-xl border px-3 text-left text-xs font-semibold ${
+                    active
+                      ? 'border-blue-200 bg-blue-50 text-blue-700'
+                      : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+    )}
+    </>
   );
 };

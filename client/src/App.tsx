@@ -16,12 +16,14 @@ import { CalendarWorkspace } from './views/CalendarWorkspace';
 import { InvoicesWorkspace } from './views/InvoicesWorkspace';
 import { VerificationsWorkspace } from './views/VerificationsWorkspace';
 import { FirmWorkspace } from './views/FirmWorkspace';
+import { TasksWorkspace } from './views/TasksWorkspace';
 import { ComplaintsWorkspace } from './views/ComplaintsWorkspace';
 import { LegalResearchWorkspace } from './views/LegalResearchWorkspace';
 import { AuthPage } from './views/AuthPage';
 import { BookingModal } from './components/BookingModal';
 import { CallModal } from './components/CallModal';
 import type { ActiveCallSession } from './components/CallModal';
+import { canAccessWorkspace } from './roleAccess';
 
 export const App: React.FC = () => {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
@@ -73,12 +75,12 @@ export const App: React.FC = () => {
       ] = await Promise.all([
         activeUser.role !== 'lawyer' ? api.getLawyers() : Promise.resolve({ lawyers: [] }),
         activeUser.role === 'lawyer' ? api.getConnectedClients() : Promise.resolve({ clients: [] }),
-        activeUser.role !== 'admin' ? api.getAppointments() : Promise.resolve({ appointments: [] }),
-        activeUser.role !== 'admin' ? api.getCases() : Promise.resolve({ cases: [] }),
-        activeUser.role !== 'admin' ? api.getTasks() : Promise.resolve({ tasks: [] }),
-        activeUser.role !== 'admin' ? api.getDocuments() : Promise.resolve({ documents: [] }),
-        activeUser.role !== 'admin' ? api.getConversations() : Promise.resolve({ conversations: [] }),
-        activeUser.role !== 'admin' ? api.getPayments() : Promise.resolve({ payments: [] }),
+        api.getAppointments(),
+        api.getCases(),
+        api.getTasks(),
+        api.getDocuments(),
+        api.getConversations(),
+        api.getPayments(),
         api.getNotifications(),
         activeUser.role === 'admin' ? api.getAdminVerifications() : Promise.resolve({ verifications: [] }),
         api.getComplaints(),
@@ -209,7 +211,18 @@ export const App: React.FC = () => {
     if (caseRes.cases) setCases(caseRes.cases);
   };
 
-  const handleCreateCase = async (data: { title: string; category: string; lawyer_id?: string; customer_id?: string }) => {
+  const handleCreateCase = async (data: {
+    title: string;
+    category: string;
+    lawyer_id?: string;
+    customer_id?: string;
+    customer_name?: string;
+    is_external_client?: boolean;
+    client_email?: string;
+    client_phone?: string;
+    client_address?: string;
+    client_notes?: string;
+  }) => {
     const res = await api.createCase(data);
     if (res.error) {
       alert(res.error);
@@ -281,7 +294,7 @@ export const App: React.FC = () => {
   }
 
   return (
-    <div className="flex min-h-screen bg-[#F8FAFC] text-gray-800 font-sans">
+    <div className="flex h-dvh min-h-0 overflow-hidden bg-[#F8FAFC] text-gray-800 font-sans">
       <Sidebar
         currentTab={currentTab}
         setCurrentTab={setCurrentTab}
@@ -291,7 +304,7 @@ export const App: React.FC = () => {
         onLogout={handleLogout}
       />
 
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <TopBar
           currentUser={currentUser}
           searchQuery={searchQuery}
@@ -307,8 +320,7 @@ export const App: React.FC = () => {
             await api.markNotificationRead(n.id);
             setNotifications((prev) => prev.map((x) => (x.id === n.id ? { ...x, is_read: true } : x)));
             if (n.link_tab) {
-              if (n.link_tab === 'firm' && currentUser.practice_type !== 'firm') return;
-              if (currentUser.role === 'admin' && n.link_tab !== 'verifications' && n.link_tab !== 'complaints') return;
+              if (!canAccessWorkspace(currentUser, n.link_tab)) return;
               setCurrentTab(n.link_tab);
             }
           }}
@@ -330,8 +342,8 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        <main className="flex-1 overflow-y-auto">
-          {currentTab === 'dashboard' && (
+        <main className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[calc(5rem+env(safe-area-inset-bottom))] lg:pb-0">
+          {currentTab === 'dashboard' && canAccessWorkspace(currentUser, 'dashboard') && (
             <DashboardWorkspace
               currentUser={currentUser}
               appointments={appointments}
@@ -345,7 +357,7 @@ export const App: React.FC = () => {
             />
           )}
 
-          {currentTab === 'contacts' && (
+          {currentTab === 'contacts' && canAccessWorkspace(currentUser, 'contacts') && (
             <DirectoryWorkspace
               currentUser={currentUser}
               lawyers={lawyers}
@@ -363,7 +375,7 @@ export const App: React.FC = () => {
             />
           )}
 
-          {currentTab === 'messages' && currentUser.role !== 'admin' && (
+          {currentTab === 'messages' && canAccessWorkspace(currentUser, 'messages') && (
             <MessagesWorkspace
               currentUser={currentUser}
               conversations={conversations}
@@ -386,7 +398,7 @@ export const App: React.FC = () => {
             />
           )}
 
-          {currentTab === 'cases' && currentUser.role !== 'admin' && (
+          {currentTab === 'cases' && canAccessWorkspace(currentUser, 'cases') && (
             <CasesWorkspace
               currentUser={currentUser}
               cases={cases}
@@ -408,17 +420,33 @@ export const App: React.FC = () => {
             />
           )}
 
-          {currentTab === 'documents' && currentUser.role !== 'admin' && (
+          {currentTab === 'tasks' && canAccessWorkspace(currentUser, 'tasks') && (
+            <TasksWorkspace
+              currentUser={currentUser}
+              cases={cases}
+              tasks={tasks}
+              onRefreshTasks={async () => {
+                const res = await api.getTasks();
+                if (res.tasks) setTasks(res.tasks);
+              }}
+            />
+          )}
+
+          {currentTab === 'documents' && canAccessWorkspace(currentUser, 'documents') && (
             <DocumentsWorkspace
               currentUser={currentUser}
               documents={documents}
               lawyers={lawyers}
               globalSearchQuery={searchQuery}
               onUploadFile={handleUploadFile}
+              onRefreshDocuments={async () => {
+                const docRes = await api.getDocuments();
+                if (docRes.documents) setDocuments(docRes.documents);
+              }}
             />
           )}
 
-          {currentTab === 'calendar' && currentUser.role !== 'admin' && (
+          {currentTab === 'calendar' && canAccessWorkspace(currentUser, 'calendar') && (
             <CalendarWorkspace
               currentUser={currentUser}
               appointments={appointments}
@@ -430,7 +458,7 @@ export const App: React.FC = () => {
             />
           )}
 
-          {currentTab === 'firm' && currentUser.role === 'lawyer' && currentUser.practice_type === 'firm' && (
+          {currentTab === 'firm' && canAccessWorkspace(currentUser, 'firm') && (
             <FirmWorkspace
               currentUser={currentUser}
               cases={cases}
@@ -440,18 +468,18 @@ export const App: React.FC = () => {
             />
           )}
 
-          {currentTab === 'invoices' && currentUser.role !== 'admin' && (
+          {currentTab === 'invoices' && canAccessWorkspace(currentUser, 'invoices') && (
             <InvoicesWorkspace payments={payments} />
           )}
 
-          {currentTab === 'verifications' && currentUser.role === 'admin' && (
+          {currentTab === 'verifications' && canAccessWorkspace(currentUser, 'verifications') && (
             <VerificationsWorkspace
               verifications={verifications}
               onDecision={handleVerificationDecision}
             />
           )}
 
-          {currentTab === 'complaints' && (
+          {currentTab === 'complaints' && canAccessWorkspace(currentUser, 'complaints') && (
             <ComplaintsWorkspace
               currentUser={currentUser}
               complaints={complaints}
@@ -469,7 +497,7 @@ export const App: React.FC = () => {
             />
           )}
 
-          {currentTab === 'research' && currentUser.role === 'lawyer' && (
+          {currentTab === 'research' && canAccessWorkspace(currentUser, 'research') && (
             <LegalResearchWorkspace
               currentUser={currentUser}
               sessions={aiSessions}
