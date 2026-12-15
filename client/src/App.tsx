@@ -309,7 +309,7 @@ export const App: React.FC = () => {
           currentUser={currentUser}
           searchQuery={searchQuery}
           setSearchQuery={setSearchQuery}
-          onNewActionClick={() => setSelectedLawyerForBooking(lawyers[0] || null)}
+          onNewActionClick={() => setCurrentTab('contacts')}
           onLogout={handleLogout}
           notifications={notifications}
           onMarkAllRead={async () => {
@@ -453,6 +453,7 @@ export const App: React.FC = () => {
               lawyers={lawyers}
               globalSearchQuery={searchQuery}
               onBookCall={(l) => setSelectedLawyerForBooking(l)}
+              onBrowseLawyers={() => setCurrentTab('contacts')}
               onCancelAppointment={handleCancelAppointment}
               onStartCall={handleStartCall}
             />

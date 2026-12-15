@@ -9,6 +9,7 @@ interface CalendarWorkspaceProps {
   lawyers: LawyerProfile[];
   globalSearchQuery?: string;
   onBookCall: (lawyer: LawyerProfile) => void;
+  onBrowseLawyers?: () => void;
   onCancelAppointment: (id: string) => Promise<void>;
   onStartCall: (peerId: string, peerName: string, callType: 'video' | 'audio') => void;
 }
@@ -19,6 +20,7 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
   lawyers,
   globalSearchQuery = '',
   onBookCall,
+  onBrowseLawyers,
   onCancelAppointment,
   onStartCall
 }) => {
@@ -73,13 +75,13 @@ export const CalendarWorkspace: React.FC<CalendarWorkspaceProps> = ({
           </p>
         </div>
 
-        {currentUser.role === 'customer' && lawyers[0] && (
+        {currentUser.role === 'customer' && (
           <button
-            onClick={() => onBookCall(lawyers[0])}
+            onClick={() => (onBrowseLawyers ? onBrowseLawyers() : lawyers[0] && onBookCall(lawyers[0]))}
             className="flex items-center gap-1.5 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-sm transition-colors cursor-pointer shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Book New Call</span>
+            <span>Browse Lawyers &amp; Book</span>
           </button>
         )}
       </div>
