@@ -212,6 +212,9 @@ router.patch('/:id', requireAuth, asyncHandler(async (req, res) => {
     client_address,
     client_notes,
     status,
+    stage,
+    progress_pct,
+    blocker_reason,
     next_hearing_or_step,
     priority,
     is_walled,
@@ -221,6 +224,11 @@ router.patch('/:id', requireAuth, asyncHandler(async (req, res) => {
 
   const now = new Date().toISOString();
   const nextStatus = status ?? existing.status;
+  const nextStage = stage ?? existing.stage ?? 'intake';
+  const nextProgress = progress_pct !== undefined
+    ? Math.max(0, Math.min(100, Number(progress_pct) || 0))
+    : (existing.progress_pct ?? 15);
+  const nextBlocker = blocker_reason !== undefined ? String(blocker_reason).trim() : (existing.blocker_reason || '');
   const nextArchived = is_archived !== undefined ? (is_archived ? 1 : 0) : existing.is_archived;
   const archivedAt = is_archived !== undefined
     ? (is_archived ? now : null)
@@ -237,9 +245,9 @@ router.patch('/:id', requireAuth, asyncHandler(async (req, res) => {
   await db.run(
     `UPDATE cases
      SET title = ?, category = ?, customer_name = ?, client_email = ?, client_phone = ?,
-         client_address = ?, client_notes = ?, status = ?, next_hearing_or_step = ?,
-         priority = ?, is_walled = ?, walled_allowed_ids_json = ?,
-         is_archived = ?, archived_at = ?, closed_at = ?
+         client_address = ?, client_notes = ?, status = ?, stage = ?, progress_pct = ?,
+         blocker_reason = ?, next_hearing_or_step = ?, priority = ?, is_walled = ?,
+         walled_allowed_ids_json = ?, is_archived = ?, archived_at = ?, closed_at = ?
      WHERE id = ?`,
     title !== undefined ? title.trim() : existing.title,
     category !== undefined ? category.trim() : existing.category,
@@ -249,6 +257,9 @@ router.patch('/:id', requireAuth, asyncHandler(async (req, res) => {
     client_address !== undefined ? client_address.trim() : (existing.client_address || ''),
     client_notes !== undefined ? client_notes.trim() : (existing.client_notes || ''),
     nextStatus,
+    nextStage,
+    nextProgress,
+    nextBlocker,
     next_hearing_or_step ?? existing.next_hearing_or_step,
     priority ?? existing.priority,
     newWalled,
@@ -258,6 +269,27 @@ router.patch('/:id', requireAuth, asyncHandler(async (req, res) => {
     closedAt,
     existing.id
   );
+
+  // Auto-log client-visible transparency update when lawyer changes progress, stage, or blocker
+  const stageChanged = stage !== undefined && stage !== (existing.stage || 'intake');
+  const progressChanged = progress_pct !== undefined && nextProgress !== (existing.progress_pct ?? 15);
+  const blockerChanged = blocker_reason !== undefined && nextBlocker !== (existing.blocker_reason || '');
+  if (stageChanged || progressChanged || blockerChanged) {
+    const parts = [];
+    if (stageChanged) parts.push(`Stage → ${nextStage.replace(/_/g, ' ').toUpperCase()}`);
+    if (progressChanged) parts.push(`Progress → ${nextProgress}%`);
+    if (blockerChanged) parts.push(nextBlocker ? `Stuck/Waiting: ${nextBlocker}` : 'Blocker cleared — case moving forward');
+    await db.run(
+      `INSERT INTO case_events (id, case_id, actor, event_type, action, details, is_internal, is_archived, timestamp)
+       VALUES (?, ?, ?, 'milestone', ?, ?, 0, 0, ?)`,
+      `ev_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      existing.id,
+      req.user.firm_role ? `${req.user.name} (${req.user.firm_role})` : req.user.name,
+      blockerChanged && nextBlocker ? 'Case On Hold / Blocker Noted' : 'Case Progress Updated',
+      parts.join(' · '),
+      now
+    );
+  }
 
   await logAudit(req.user, 'case.updated', 'case', existing.id, `Updated case status=${nextStatus}, archived=${Boolean(nextArchived)}`, existing.firm_id);
 

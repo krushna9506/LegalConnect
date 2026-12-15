@@ -510,6 +510,9 @@ async function initSchema() {
   await ensureCol('cases', 'archived_at', 'TEXT');
   await ensureCol('cases', 'closed_at', 'TEXT');
   await ensureCol('cases', 'deleted_at', 'TEXT');
+  await ensureCol('cases', 'stage', "TEXT NOT NULL DEFAULT 'intake'");
+  await ensureCol('cases', 'progress_pct', 'INTEGER NOT NULL DEFAULT 15');
+  await ensureCol('cases', 'blocker_reason', "TEXT NOT NULL DEFAULT ''");
   await ensureCol('case_events', 'is_internal', 'INTEGER NOT NULL DEFAULT 0');
   await ensureCol('case_events', 'is_archived', 'INTEGER NOT NULL DEFAULT 0');
   await ensureCol('case_events', 'archived_at', 'TEXT');

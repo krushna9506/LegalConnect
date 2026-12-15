@@ -102,6 +102,9 @@ export const CasesWorkspace: React.FC<CasesWorkspaceProps> = ({
   const [newNoteInternal, setNewNoteInternal] = useState(false);
 
   const [editingNextStep, setEditingNextStep] = useState('');
+  const [editingStage, setEditingStage] = useState('intake');
+  const [editingProgress, setEditingProgress] = useState(15);
+  const [editingBlocker, setEditingBlocker] = useState('');
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
   const [editingEventAction, setEditingEventAction] = useState('');
   const [editingEventDetails, setEditingEventDetails] = useState('');
@@ -133,8 +136,11 @@ export const CasesWorkspace: React.FC<CasesWorkspaceProps> = ({
   useEffect(() => {
     if (activeCase) {
       setEditingNextStep(activeCase.next_hearing_or_step);
+      setEditingStage(activeCase.stage || 'intake');
+      setEditingProgress(activeCase.progress_pct ?? 15);
+      setEditingBlocker(activeCase.blocker_reason || '');
     }
-  }, [activeCase?.id, activeCase?.next_hearing_or_step]);
+  }, [activeCase?.id, activeCase?.next_hearing_or_step, activeCase?.stage, activeCase?.progress_pct, activeCase?.blocker_reason]);
 
   const canOpenMatter =
     (currentUser.role === 'customer' && connectedLawyers.length > 0) || isPrivileged;
@@ -525,6 +531,121 @@ export const CasesWorkspace: React.FC<CasesWorkspaceProps> = ({
                     </span>
                   )}
                 </div>
+
+                {/* Transparent Progress Tracker & Stuck/Blocker Visibility */}
+                {(() => {
+                  const STAGES = [
+                    { id: 'intake', label: 'Intake' },
+                    { id: 'evidence', label: 'Evidence' },
+                    { id: 'notice_drafting', label: 'Notice' },
+                    { id: 'filing', label: 'Filing' },
+                    { id: 'hearing', label: 'Hearing' },
+                    { id: 'resolution', label: 'Resolution' },
+                    { id: 'closed', label: 'Closed' }
+                  ];
+                  const pct = Math.max(0, Math.min(100, activeCase.progress_pct ?? 15));
+                  const stageIdx = Math.max(0, STAGES.findIndex((s) => s.id === (activeCase.stage || 'intake')));
+                  return (
+                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-bold text-slate-900">
+                          Case Progress &amp; Transparency
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 font-bold text-[11px] tabular-nums">
+                          {pct}% Complete · {STAGES[stageIdx]?.label || 'Intake'}
+                        </span>
+                      </div>
+
+                      <div className="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${
+                            activeCase.blocker_reason ? 'bg-amber-500' : pct === 100 ? 'bg-emerald-500' : 'bg-blue-600'
+                          }`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5 text-[10px] font-semibold">
+                        {STAGES.map((s, idx) => (
+                          <div
+                            key={s.id}
+                            className={`text-center py-1 px-1 rounded-md truncate ${
+                              idx < stageIdx
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : idx === stageIdx
+                                ? activeCase.blocker_reason
+                                  ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                                  : 'bg-blue-600 text-white'
+                                : 'bg-white text-slate-400 border border-slate-200'
+                            }`}
+                          >
+                            {s.label}
+                          </div>
+                        ))}
+                      </div>
+
+                      {activeCase.blocker_reason && (
+                        <div className="flex items-start gap-2 bg-amber-50 border border-amber-300 text-amber-900 p-3 rounded-lg text-xs">
+                          <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                          <div>
+                            <span className="font-bold">Case Waiting / Stuck: </span>
+                            <span>{activeCase.blocker_reason}</span>
+                          </div>
+                        </div>
+                      )}
+
+                      {isPrivileged && (
+                        <form
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            await api.updateCase(activeCase.id, {
+                              stage: editingStage,
+                              progress_pct: editingProgress,
+                              blocker_reason: editingBlocker
+                            });
+                            await onRefreshCasesAndTasks();
+                          }}
+                          className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-2 border-t border-slate-200 items-center"
+                        >
+                          <select
+                            value={editingStage}
+                            onChange={(e) => setEditingStage(e.target.value)}
+                            className="sm:col-span-3 text-xs px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
+                          >
+                            {STAGES.map((s) => (
+                              <option key={s.id} value={s.id}>Stage: {s.label}</option>
+                            ))}
+                          </select>
+                          <div className="sm:col-span-2 flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              value={editingProgress}
+                              onChange={(e) => setEditingProgress(Number(e.target.value))}
+                              className="w-full text-xs px-2 py-1.5 rounded-lg border border-slate-300 bg-white tabular-nums"
+                              title="Progress percentage (0-100)"
+                            />
+                            <span className="text-xs font-semibold text-slate-500">%</span>
+                          </div>
+                          <input
+                            type="text"
+                            value={editingBlocker}
+                            onChange={(e) => setEditingBlocker(e.target.value)}
+                            placeholder="Where stuck / waiting? (leave blank if clear)"
+                            className="sm:col-span-5 text-xs px-2.5 py-1.5 rounded-lg border border-amber-200 bg-white focus:outline-none focus:border-amber-500"
+                          />
+                          <button
+                            type="submit"
+                            className="sm:col-span-2 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold cursor-pointer"
+                          >
+                            Update
+                          </button>
+                        </form>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Lawyer/Admin Next Step Editor */}
                 {isPrivileged && (

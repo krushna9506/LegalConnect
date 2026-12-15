@@ -244,6 +244,9 @@ export interface LegalCase {
   assigned_associate_id?: string | null;
   assigned_associate?: string | null;
   status: 'active' | 'pending' | 'closed';
+  stage?: string;
+  progress_pct?: number;
+  blocker_reason?: string;
   priority?: string;
   is_walled?: boolean;
   is_archived?: boolean;
