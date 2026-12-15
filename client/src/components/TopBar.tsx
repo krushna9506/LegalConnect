@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Search, Bell, Shield, LogOut, Building2, CheckCheck } from 'lucide-react';
+import { Bell, Shield, LogOut, Building2, CheckCheck } from 'lucide-react';
 import type { User, NotificationItem } from '../services/api';
 
 interface TopBarProps {
@@ -16,8 +16,6 @@ interface TopBarProps {
 
 export const TopBar: React.FC<TopBarProps> = ({
   currentUser,
-  searchQuery,
-  setSearchQuery,
   onNewActionClick,
   onLogout,
   notifications,
@@ -29,21 +27,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   const unreadCount = notifications.filter((n) => !n.is_read).length;
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-white/95 px-3 backdrop-blur-sm sm:gap-4 sm:px-6 lg:px-8">
-      {/* Search Input */}
-      <div className="min-w-0 max-w-md flex-1">
-        <div className="relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-2.5" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search lawyers, cases, or files..."
-            className="w-full text-[13px] pl-9 pr-4 py-2 bg-slate-50 border border-slate-200/80 rounded-lg text-slate-700 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/10 transition-all"
-          />
-        </div>
-      </div>
-
+    <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-end gap-2 border-b border-slate-200/80 bg-white/95 px-3 backdrop-blur-sm sm:gap-4 sm:px-6 lg:px-8">
       {/* Right Controls */}
       <div className="flex items-center gap-2.5">
         {/* Practice/Firm Badge if Lawyer */}
