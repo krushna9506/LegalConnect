@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { db } from '../db/database.js';
 import { requireAuth, asyncHandler } from '../middleware/auth.middleware.js';
 import { createNotification, getIO } from '../services/notifications.js';
+import { logAudit } from '../services/audit.js';
 
 const router = Router();
 
@@ -24,80 +25,174 @@ router.get('/', requireAuth, asyncHandler(async (req, res) => {
   res.json({ appointments: rows });
 }));
 
+// Client submits a matter-based Consultancy Request (starts as pending_approval; NO auto-confirmation!)
 router.post('/', requireAuth, asyncHandler(async (req, res) => {
   const user = req.user;
   if (user.role !== 'customer') {
-    return res.status(403).json({ error: 'Only client accounts can book consultations.' });
+    return res.status(403).json({ error: 'Only client accounts can submit consultancy requests.' });
   }
-  const { lawyer_id, slot_id, date, time, consultation_type, matter_summary } = req.body;
+  const { lawyer_id, matter_title, matter_summary } = req.body;
+
+  if (!matter_summary || !String(matter_summary).trim()) {
+    return res.status(400).json({ error: 'Please describe your case or legal matter before requesting consultancy.' });
+  }
 
   const lawyer = await db.get('SELECT * FROM lawyer_profiles WHERE user_id = ?', lawyer_id);
   if (!lawyer) return res.status(404).json({ error: 'Lawyer not found' });
 
-  if (slot_id) {
-    await db.run(`UPDATE availability_slots SET status = 'booked' WHERE id = ?`, slot_id);
-  }
-
   const now = new Date().toISOString();
   const apptId = `apt_${Date.now()}`;
   const meetLink = `in-app://call/${apptId}`;
-  const fallbackDate = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  const reqDate = now.slice(0, 10);
 
   await db.run(
-    `INSERT INTO appointments (id, slot_id, customer_id, customer_name, customer_email, lawyer_id, lawyer_name, firm_id, firm_name, date, time, consultation_type, matter_summary, amount_paise, status, meet_link, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    apptId, slot_id || null, user.id, user.name, user.email,
-    lawyer.user_id, lawyer.name, lawyer.firm_id || null, lawyer.firm_name || null,
-    date || fallbackDate, time || '10:00 AM', consultation_type || 'Video',
-    matter_summary || 'Preliminary legal consultation', lawyer.fee_paise, 'confirmed', meetLink, now
+    `INSERT INTO appointments (
+       id, slot_id, customer_id, customer_name, customer_email, lawyer_id, lawyer_name,
+       firm_id, firm_name, date, time, consultation_type, matter_title, matter_summary,
+       amount_paise, status, lawyer_note, meet_link, created_at
+     ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval', '', ?, ?)`,
+    apptId,
+    user.id,
+    user.name,
+    user.email,
+    lawyer.user_id,
+    lawyer.name,
+    lawyer.firm_id || null,
+    lawyer.firm_name || null,
+    reqDate,
+    'Pending Lawyer Review',
+    (matter_title || 'Legal Consultancy Request').trim(),
+    String(matter_summary).trim(),
+    lawyer.fee_paise,
+    meetLink,
+    now
   );
 
-  const payId = `pay_${Date.now()}`;
-  const invNo = `INV-2026-${Math.floor(1000 + Math.random() * 9000)}`;
-  const provRef = `PAY_LC_${Math.floor(100000 + Math.random() * 900000)}`;
-  await db.run(
-    `INSERT INTO payments (id, appointment_id, customer_id, lawyer_id, firm_id, firm_name, amount_paise, currency, status, provider_reference, invoice_number, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    payId, apptId, user.id, lawyer.user_id, lawyer.firm_id || null, lawyer.firm_name || null, lawyer.fee_paise, 'INR', 'succeeded', provRef, invNo, now
-  );
-
-  const conv = await db.get(
-    `SELECT * FROM conversations WHERE channel_type = 'client_lawyer' AND customer_id = ? AND lawyer_id = ?`,
-    user.id, lawyer.user_id
-  );
-  if (!conv) {
-    const convId = `conv_${Date.now()}`;
-    const msgText = `Appointment confirmed for ${date || fallbackDate} at ${time || '10:00 AM'} (${consultation_type || 'Video'}).`;
-    await db.run(
-      `INSERT INTO conversations (id, customer_id, customer_name, lawyer_id, lawyer_name, firm_id, channel_type, channel_title, archived_by_json, last_message, last_message_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'client_lawyer', '', '[]', ?, ?)`,
-      convId, user.id, user.name, lawyer.user_id, lawyer.firm_name ? `${lawyer.name} (${lawyer.firm_name})` : lawyer.name, lawyer.firm_id || null, msgText, now
-    );
-
-    await db.run(
-      `INSERT INTO messages (id, conversation_id, sender_id, sender_name, content, created_at, status)
-       VALUES (?, ?, 'system', 'LegalConnect Concierge', ?, ?, 'delivered')`,
-      `msg_${Date.now()}`, convId, msgText, now
-    );
-  }
+  await logAudit(user, 'consultation.requested', 'appointment', apptId, `Requested consultancy with ${lawyer.name}`, lawyer.firm_id);
 
   await createNotification(
     lawyer.user_id,
     'appointment',
-    'New Appointment Booked',
-    `${user.name} booked a ${consultation_type || 'Video'} call on ${date || fallbackDate}.`,
+    'New Consultancy Request',
+    `${user.name} sent a request: "${(matter_title || 'Legal Consultancy Request').trim()}". Review and approve or reject.`,
     'calendar'
   );
 
   const io = getIO();
   if (io) {
     io.to(`user:${lawyer.user_id}`).emit('appointment:updated', { appointmentId: apptId });
+    io.to(`user:${user.id}`).emit('appointment:updated', { appointmentId: apptId });
     if (lawyer.firm_id) io.to(`firm:${lawyer.firm_id}`).emit('appointment:updated', { appointmentId: apptId });
   }
 
   const appt = await db.get('SELECT * FROM appointments WHERE id = ?', apptId);
-  const payment = await db.get('SELECT * FROM payments WHERE id = ?', payId);
-  res.status(201).json({ appointment: appt, payment });
+  res.status(201).json({ appointment: appt, status: 'pending_approval' });
+}));
+
+// Lawyer reviews pending request -> Approve (confirms, opens chat, issues invoice) or Reject
+router.post('/:id/decision', requireAuth, asyncHandler(async (req, res) => {
+  const user = req.user;
+  const { decision, note } = req.body;
+  if (!['approved', 'rejected'].includes(decision)) {
+    return res.status(400).json({ error: 'Decision must be "approved" or "rejected".' });
+  }
+
+  const appt = await db.get('SELECT * FROM appointments WHERE id = ?', req.params.id);
+  if (!appt) return res.status(404).json({ error: 'Consultancy request not found' });
+
+  const isManagingPartner =
+    user.role === 'lawyer' &&
+    user.firm_id &&
+    user.firm_role === 'Managing Partner' &&
+    appt.firm_id === user.firm_id;
+
+  if (user.role !== 'lawyer' || (appt.lawyer_id !== user.id && !isManagingPartner)) {
+    return res.status(403).json({ error: 'Only the requested lawyer (or Managing Partner) can review this request.' });
+  }
+
+  if (appt.status !== 'pending_approval') {
+    return res.status(400).json({ error: `This request has already been ${appt.status}.` });
+  }
+
+  const now = new Date().toISOString();
+  const cleanNote = (note || '').trim();
+  const nextStatus = decision === 'approved' ? 'confirmed' : 'rejected';
+
+  await db.run(
+    `UPDATE appointments SET status = ?, lawyer_note = ?, time = ? WHERE id = ?`,
+    nextStatus,
+    cleanNote,
+    decision === 'approved' ? 'Approved by Counsel' : 'Declined by Counsel',
+    appt.id
+  );
+
+  let payment = null;
+  if (decision === 'approved') {
+    const payId = `pay_${Date.now()}`;
+    const invNo = `INV-2026-${Math.floor(1000 + Math.random() * 9000)}`;
+    const provRef = `PAY_LC_${Math.floor(100000 + Math.random() * 900000)}`;
+    await db.run(
+      `INSERT INTO payments (id, appointment_id, customer_id, lawyer_id, firm_id, firm_name, amount_paise, currency, status, provider_reference, invoice_number, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      payId, appt.id, appt.customer_id, appt.lawyer_id, appt.firm_id || null, appt.firm_name || null, appt.amount_paise, 'INR', 'succeeded', provRef, invNo, now
+    );
+    payment = await db.get('SELECT * FROM payments WHERE id = ?', payId);
+
+    const conv = await db.get(
+      `SELECT * FROM conversations WHERE channel_type = 'client_lawyer' AND customer_id = ? AND lawyer_id = ?`,
+      appt.customer_id, appt.lawyer_id
+    );
+    if (!conv) {
+      const convId = `conv_${Date.now()}`;
+      const msgText = `Consultancy request "${appt.matter_title || 'Legal Matter'}" approved by ${appt.lawyer_name}.${cleanNote ? ` Note: ${cleanNote}` : ''}`;
+      await db.run(
+        `INSERT INTO conversations (id, customer_id, customer_name, lawyer_id, lawyer_name, firm_id, channel_type, channel_title, archived_by_json, last_message, last_message_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'client_lawyer', '', '[]', ?, ?)`,
+        convId,
+        appt.customer_id,
+        appt.customer_name,
+        appt.lawyer_id,
+        appt.firm_name ? `${appt.lawyer_name} (${appt.firm_name})` : appt.lawyer_name,
+        appt.firm_id || null,
+        msgText,
+        now
+      );
+      await db.run(
+        `INSERT INTO messages (id, conversation_id, sender_id, sender_name, content, created_at, status)
+         VALUES (?, ?, 'system', 'LegalConnect Concierge', ?, ?, 'delivered')`,
+        `msg_${Date.now()}`, convId, msgText, now
+      );
+    }
+  }
+
+  await logAudit(
+    user,
+    `consultation.${decision}`,
+    'appointment',
+    appt.id,
+    `${decision === 'approved' ? 'Approved' : 'Rejected'} request from ${appt.customer_name}${cleanNote ? `: ${cleanNote}` : ''}`,
+    appt.firm_id
+  );
+
+  await createNotification(
+    appt.customer_id,
+    'appointment',
+    decision === 'approved' ? 'Consultancy Request Approved!' : 'Consultancy Request Declined',
+    decision === 'approved'
+      ? `${appt.lawyer_name} approved your request "${appt.matter_title || 'Legal Matter'}". You can now chat, call, and open a case.`
+      : `${appt.lawyer_name} declined your request.${cleanNote ? ` Reason: ${cleanNote}` : ''}`,
+    'calendar'
+  );
+
+  const io = getIO();
+  if (io) {
+    io.to(`user:${appt.customer_id}`).emit('appointment:updated', { appointmentId: appt.id });
+    io.to(`user:${appt.lawyer_id}`).emit('appointment:updated', { appointmentId: appt.id });
+    if (appt.firm_id) io.to(`firm:${appt.firm_id}`).emit('appointment:updated', { appointmentId: appt.id });
+  }
+
+  const updated = await db.get('SELECT * FROM appointments WHERE id = ?', appt.id);
+  res.json({ success: true, appointment: updated, payment });
 }));
 
 router.post('/:id/cancel', requireAuth, asyncHandler(async (req, res) => {
@@ -114,16 +209,13 @@ router.post('/:id/cancel', requireAuth, asyncHandler(async (req, res) => {
   }
 
   await db.run(`UPDATE appointments SET status = 'cancelled' WHERE id = ?`, appt.id);
-  if (appt.slot_id) {
-    await db.run(`UPDATE availability_slots SET status = 'available' WHERE id = ?`, appt.slot_id);
-  }
   const updated = await db.get('SELECT * FROM appointments WHERE id = ?', appt.id);
   const io = getIO();
   if (io) {
     io.to(`user:${appt.customer_id}`).emit('appointment:updated', { appointmentId: appt.id });
     io.to(`user:${appt.lawyer_id}`).emit('appointment:updated', { appointmentId: appt.id });
   }
-  res.json({ success: true, appointment: updated, message: 'Appointment cancelled.' });
+  res.json({ success: true, appointment: updated, message: 'Consultancy request cancelled.' });
 }));
 
 export default router;

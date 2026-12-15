@@ -456,6 +456,7 @@ export const App: React.FC = () => {
               onBrowseLawyers={() => setCurrentTab('contacts')}
               onCancelAppointment={handleCancelAppointment}
               onStartCall={handleStartCall}
+              onRefreshAppointments={loadAllData}
             />
           )}
 

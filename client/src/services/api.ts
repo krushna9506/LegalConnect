@@ -109,9 +109,11 @@ export interface Appointment {
   date: string;
   time: string;
   consultation_type: string;
+  matter_title?: string;
   matter_summary: string;
+  lawyer_note?: string;
   amount_paise: number;
-  status: 'confirmed' | 'pending_payment' | 'cancelled' | 'completed';
+  status: 'pending_approval' | 'confirmed' | 'rejected' | 'pending_payment' | 'cancelled' | 'completed';
   meet_link: string;
   created_at: string;
 }
@@ -533,6 +535,14 @@ export const api = {
 
   async cancelAppointment(id: string) {
     return apiFetch(`/v1/appointments/${id}/cancel`, { method: 'POST' });
+  },
+
+  async decideAppointment(id: string, decision: 'approved' | 'rejected', note?: string) {
+    return apiFetch(`/v1/appointments/${id}/decision`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision, note })
+    });
   },
 
   // Conversations & Messaging

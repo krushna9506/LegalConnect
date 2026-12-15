@@ -525,6 +525,8 @@ async function initSchema() {
   await ensureCol('tasks', 'deleted_at', 'TEXT');
   await ensureCol('conversations', 'channel_type', "TEXT NOT NULL DEFAULT 'client_lawyer'");
   await ensureCol('conversations', 'channel_title', "TEXT NOT NULL DEFAULT ''");
+  await ensureCol('appointments', 'matter_title', "TEXT NOT NULL DEFAULT ''");
+  await ensureCol('appointments', 'lawyer_note', "TEXT NOT NULL DEFAULT ''");
   await ensureCol('audit_logs', 'firm_id', 'TEXT');
   await ensureCol('audit_logs', 'details', "TEXT NOT NULL DEFAULT ''");
 }
