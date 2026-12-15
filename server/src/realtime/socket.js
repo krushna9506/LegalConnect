@@ -1,4 +1,4 @@
-import { sqlite } from '../db/database.js';
+import { db } from '../db/database.js';
 import { verifyToken, sanitizeUser } from '../utils/auth.js';
 import { hasAppointmentConnection } from '../utils/permissions.js';
 import { createNotification, setNotificationSocket } from '../services/notifications.js';
@@ -6,16 +6,20 @@ import { createNotification, setNotificationSocket } from '../services/notificat
 export function setupSocketServer(io) {
   setNotificationSocket(io);
 
-  io.use((socket, next) => {
-    const token = socket.handshake.auth?.token || socket.handshake.query?.token;
-    const decoded = verifyToken(token);
-    if (!decoded || !decoded.userId) {
-      return next(new Error('Unauthorized socket connection'));
+  io.use(async (socket, next) => {
+    try {
+      const token = socket.handshake.auth?.token || socket.handshake.query?.token;
+      const decoded = verifyToken(token);
+      if (!decoded || !decoded.userId) {
+        return next(new Error('Unauthorized socket connection'));
+      }
+      const user = await db.get('SELECT * FROM users WHERE id = ?', decoded.userId);
+      if (!user) return next(new Error('User not found'));
+      socket.user = sanitizeUser(user);
+      next();
+    } catch {
+      next(new Error('Authentication error'));
     }
-    const user = sqlite.prepare('SELECT * FROM users WHERE id = ?').get(decoded.userId);
-    if (!user) return next(new Error('User not found'));
-    socket.user = sanitizeUser(user);
-    next();
   });
 
   io.on('connection', (socket) => {
@@ -29,20 +33,22 @@ export function setupSocketServer(io) {
       if (convId) socket.join(`conv:${convId}`);
     });
 
-    socket.on('call:initiate', ({ calleeId, calleeName, callType = 'video', roomId }) => {
+    socket.on('call:initiate', async ({ calleeId, calleeName, callType = 'video', roomId }) => {
       if (!calleeId) return;
-      if (!hasAppointmentConnection(user.id, calleeId)) {
+      const connected = await hasAppointmentConnection(user.id, calleeId);
+      if (!connected) {
         socket.emit('call:error', {
-          error: 'An active consultation appointment or case connection is required before calling.'
+          error: 'An active appointment, case, or complaint connection is required before calling.'
         });
         return;
       }
 
       const finalRoom = roomId || `call_${Date.now()}`;
-      sqlite.prepare(`
-        INSERT INTO call_logs (id, room_id, caller_id, caller_name, callee_id, callee_name, call_type, status, started_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(`call_${Date.now()}`, finalRoom, user.id, user.name, calleeId, calleeName || 'User', callType, 'ringing', new Date().toISOString());
+      await db.run(
+        `INSERT INTO call_logs (id, room_id, caller_id, caller_name, callee_id, callee_name, call_type, status, started_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `call_${Date.now()}`, finalRoom, user.id, user.name, calleeId, calleeName || 'User', callType, 'ringing', new Date().toISOString()
+      );
 
       io.to(`user:${calleeId}`).emit('call:incoming', {
         roomId: finalRoom,
@@ -51,7 +57,7 @@ export function setupSocketServer(io) {
         callType
       });
 
-      createNotification(
+      await createNotification(
         calleeId,
         'call',
         `Incoming ${callType === 'video' ? 'Video' : 'Audio'} Call`,
@@ -60,8 +66,8 @@ export function setupSocketServer(io) {
       );
     });
 
-    socket.on('call:accept', ({ callerId, roomId }) => {
-      sqlite.prepare(`UPDATE call_logs SET status = 'connected' WHERE room_id = ?`).run(roomId);
+    socket.on('call:accept', async ({ callerId, roomId }) => {
+      await db.run(`UPDATE call_logs SET status = 'connected' WHERE room_id = ?`, roomId);
       io.to(`user:${callerId}`).emit('call:accepted', {
         roomId,
         calleeId: user.id,
@@ -69,8 +75,8 @@ export function setupSocketServer(io) {
       });
     });
 
-    socket.on('call:reject', ({ callerId, roomId }) => {
-      sqlite.prepare(`UPDATE call_logs SET status = 'declined', ended_at = ? WHERE room_id = ?`).run(new Date().toISOString(), roomId);
+    socket.on('call:reject', async ({ callerId, roomId }) => {
+      await db.run(`UPDATE call_logs SET status = 'declined', ended_at = ? WHERE room_id = ?`, new Date().toISOString(), roomId);
       io.to(`user:${callerId}`).emit('call:rejected', {
         roomId,
         calleeId: user.id,
@@ -78,8 +84,8 @@ export function setupSocketServer(io) {
       });
     });
 
-    socket.on('call:end', ({ peerId, roomId }) => {
-      sqlite.prepare(`UPDATE call_logs SET status = 'ended', ended_at = ? WHERE room_id = ?`).run(new Date().toISOString(), roomId);
+    socket.on('call:end', async ({ peerId, roomId }) => {
+      await db.run(`UPDATE call_logs SET status = 'ended', ended_at = ? WHERE room_id = ?`, new Date().toISOString(), roomId);
       if (peerId) {
         io.to(`user:${peerId}`).emit('call:ended', { roomId, by: user.id });
       }

@@ -1,4 +1,4 @@
-import { sqlite } from '../db/database.js';
+import { db } from '../db/database.js';
 
 export function formatLawyerProfile(p, includeEmail = false) {
   if (!p) return null;
@@ -12,18 +12,22 @@ export function formatLawyerProfile(p, includeEmail = false) {
   };
 }
 
-export function getFirmWithMembers(firmId) {
+export async function getFirmWithMembers(firmId) {
   if (!firmId) return null;
-  const firm = sqlite.prepare('SELECT * FROM firms WHERE id = ?').get(firmId);
+  const firm = await db.get('SELECT * FROM firms WHERE id = ?', firmId);
   if (!firm) return null;
-  const members = sqlite.prepare(`
-    SELECT u.id as user_id, u.name, u.firm_role as role_in_firm, u.email, u.status,
-           COALESCE(lp.experience_years, 2) as experience_years,
-           COALESCE(lp.specializations_json, '["General Practice"]') as specializations_json
-    FROM users u
-    LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id
-    WHERE u.firm_id = ?
-  `).all(firmId).map(m => {
+
+  const rows = await db.all(
+    `SELECT u.id as user_id, u.name, u.firm_role as role_in_firm, u.email, u.status,
+            COALESCE(lp.experience_years, 2) as experience_years,
+            COALESCE(lp.specializations_json, '["General Practice"]') as specializations_json
+     FROM users u
+     LEFT JOIN lawyer_profiles lp ON lp.user_id = u.id
+     WHERE u.firm_id = ?`,
+    firmId
+  );
+
+  const members = rows.map((m) => {
     const specs = JSON.parse(m.specializations_json || '[]');
     return {
       user_id: m.user_id,
@@ -38,60 +42,65 @@ export function getFirmWithMembers(firmId) {
   return { ...firm, members };
 }
 
-export function hasAppointmentConnection(userAId, userBId) {
+export async function hasAppointmentConnection(userAId, userBId) {
   if (!userAId || !userBId) return false;
   if (userAId === userBId) return true;
 
-  const directAppt = sqlite.prepare(`
-    SELECT id FROM appointments
-    WHERE status IN ('confirmed', 'completed')
-      AND ((customer_id = ? AND lawyer_id = ?) OR (customer_id = ? AND lawyer_id = ?))
-    LIMIT 1
-  `).get(userAId, userBId, userBId, userAId);
+  const directAppt = await db.get(
+    `SELECT id FROM appointments
+     WHERE status IN ('confirmed', 'completed')
+       AND ((customer_id = ? AND lawyer_id = ?) OR (customer_id = ? AND lawyer_id = ?))
+     LIMIT 1`,
+    userAId, userBId, userBId, userAId
+  );
   if (directAppt) return true;
 
-  const directCase = sqlite.prepare(`
-    SELECT id FROM cases
-    WHERE (customer_id = ? AND (lawyer_id = ? OR assigned_associate_id = ?))
-       OR (customer_id = ? AND (lawyer_id = ? OR assigned_associate_id = ?))
-    LIMIT 1
-  `).get(userAId, userBId, userBId, userBId, userAId, userAId);
+  const directCase = await db.get(
+    `SELECT id FROM cases
+     WHERE (customer_id = ? AND (lawyer_id = ? OR assigned_associate_id = ?))
+        OR (customer_id = ? AND (lawyer_id = ? OR assigned_associate_id = ?))
+     LIMIT 1`,
+    userAId, userBId, userBId, userBId, userAId, userAId
+  );
   if (directCase) return true;
 
-  const directComplaint = sqlite.prepare(`
-    SELECT id FROM complaints
-    WHERE (customer_id = ? AND assigned_lawyer_id = ?)
-       OR (customer_id = ? AND assigned_lawyer_id = ?)
-    LIMIT 1
-  `).get(userAId, userBId, userBId, userAId);
+  const directComplaint = await db.get(
+    `SELECT id FROM complaints
+     WHERE (customer_id = ? AND assigned_lawyer_id = ?)
+        OR (customer_id = ? AND assigned_lawyer_id = ?)
+     LIMIT 1`,
+    userAId, userBId, userBId, userAId
+  );
   if (directComplaint) return true;
 
-  const uA = sqlite.prepare('SELECT id, role, firm_id FROM users WHERE id = ?').get(userAId);
-  const uB = sqlite.prepare('SELECT id, role, firm_id FROM users WHERE id = ?').get(userBId);
+  const uA = await db.get('SELECT id, role, firm_id FROM users WHERE id = ?', userAId);
+  const uB = await db.get('SELECT id, role, firm_id FROM users WHERE id = ?', userBId);
   if (uA && uB) {
     if (uA.firm_id && uB.firm_id && uA.firm_id === uB.firm_id) return true;
-    const cust = uA.role === 'customer' ? uA : (uB.role === 'customer' ? uB : null);
-    const law = uA.role === 'lawyer' ? uA : (uB.role === 'lawyer' ? uB : null);
+    const cust = uA.role === 'customer' ? uA : uB.role === 'customer' ? uB : null;
+    const law = uA.role === 'lawyer' ? uA : uB.role === 'lawyer' ? uB : null;
     if (cust && law && law.firm_id) {
-      const firmAppt = sqlite.prepare(`
-        SELECT id FROM appointments
-        WHERE status IN ('confirmed', 'completed') AND customer_id = ? AND firm_id = ?
-        LIMIT 1
-      `).get(cust.id, law.firm_id);
+      const firmAppt = await db.get(
+        `SELECT id FROM appointments
+         WHERE status IN ('confirmed', 'completed') AND customer_id = ? AND firm_id = ?
+         LIMIT 1`,
+        cust.id, law.firm_id
+      );
       if (firmAppt) return true;
 
-      const firmComplaint = sqlite.prepare(`
-        SELECT id FROM complaints
-        WHERE customer_id = ? AND assigned_firm_id = ?
-        LIMIT 1
-      `).get(cust.id, law.firm_id);
+      const firmComplaint = await db.get(
+        `SELECT id FROM complaints
+         WHERE customer_id = ? AND assigned_firm_id = ?
+         LIMIT 1`,
+        cust.id, law.firm_id
+      );
       if (firmComplaint) return true;
     }
   }
   return false;
 }
 
-export function canUserAccessCase(user, caseRow) {
+export async function canUserAccessCase(user, caseRow) {
   if (!user || !caseRow) return false;
   if (user.role === 'customer') return caseRow.customer_id === user.id;
   if (user.role === 'lawyer') {
@@ -112,11 +121,11 @@ export function canUserAccessCase(user, caseRow) {
   return false;
 }
 
-export function canUserAccessDocument(user, docRow) {
+export async function canUserAccessDocument(user, docRow) {
   if (!user || !docRow) return false;
   if (docRow.owner_id === user.id) return true;
   if (docRow.case_id) {
-    const c = sqlite.prepare('SELECT * FROM cases WHERE id = ?').get(docRow.case_id);
+    const c = await db.get('SELECT * FROM cases WHERE id = ?', docRow.case_id);
     if (c && c.is_walled) {
       return canUserAccessCase(user, c);
     }
@@ -125,7 +134,7 @@ export function canUserAccessDocument(user, docRow) {
   if (shared.includes(user.id)) return true;
   if (user.role === 'lawyer' && user.practice_type === 'firm' && user.firm_id && docRow.firm_id === user.firm_id) {
     if (docRow.case_id) {
-      const c = sqlite.prepare('SELECT * FROM cases WHERE id = ?').get(docRow.case_id);
+      const c = await db.get('SELECT * FROM cases WHERE id = ?', docRow.case_id);
       if (c) return canUserAccessCase(user, c);
     }
     return true;

@@ -2,7 +2,7 @@ services:
   - type: web
     name: legalconnect-platform
     runtime: node
-    plan: starter
+    plan: free
     buildCommand: npm run install:all && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
@@ -15,11 +15,5 @@ services:
         value: '*'
       - key: JWT_SECRET
         generateValue: true
-      - key: DB_PATH
-        value: /var/data/legalconnect.db
-      - key: UPLOADS_DIR
-        value: /var/data/uploads
-    disk:
-      name: legalconnect-storage
-      mountPath: /var/data
-      sizeGB: 1
+      - key: DATABASE_URL
+        sync: false

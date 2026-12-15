@@ -1,40 +1,40 @@
 import { Router } from 'express';
-import { sqlite } from '../db/database.js';
-import { requireAuth } from '../middleware/auth.middleware.js';
+import { db } from '../db/database.js';
+import { requireAuth, asyncHandler } from '../middleware/auth.middleware.js';
 import { canUserAccessPayment } from '../utils/permissions.js';
 
 const router = Router();
 
-router.get('/', requireAuth, (req, res) => {
+router.get('/', requireAuth, asyncHandler(async (req, res) => {
   const user = req.user;
   if (user.role === 'admin') {
     return res.status(403).json({ error: 'Private client and firm billing records are strictly confidential.' });
   }
   let rows = [];
   if (user.role === 'customer') {
-    rows = sqlite.prepare('SELECT * FROM payments WHERE customer_id = ? ORDER BY created_at DESC').all(user.id);
+    rows = await db.all('SELECT * FROM payments WHERE customer_id = ? ORDER BY created_at DESC', user.id);
   } else if (user.role === 'lawyer') {
     if (user.practice_type === 'firm' && user.firm_id && user.firm_role === 'Managing Partner') {
-      rows = sqlite.prepare('SELECT * FROM payments WHERE firm_id = ? OR lawyer_id = ? ORDER BY created_at DESC').all(user.firm_id, user.id);
+      rows = await db.all('SELECT * FROM payments WHERE firm_id = ? OR lawyer_id = ? ORDER BY created_at DESC', user.firm_id, user.id);
     } else {
-      rows = sqlite.prepare('SELECT * FROM payments WHERE lawyer_id = ? ORDER BY created_at DESC').all(user.id);
+      rows = await db.all('SELECT * FROM payments WHERE lawyer_id = ? ORDER BY created_at DESC', user.id);
     }
   }
   res.json({ payments: rows });
-});
+}));
 
-router.get('/:id/invoice', requireAuth, (req, res) => {
-  const payment = sqlite.prepare('SELECT * FROM payments WHERE id = ?').get(req.params.id);
+router.get('/:id/invoice', requireAuth, asyncHandler(async (req, res) => {
+  const payment = await db.get('SELECT * FROM payments WHERE id = ?', req.params.id);
   if (!payment) return res.status(404).json({ error: 'Invoice not found' });
   if (!canUserAccessPayment(req.user, payment)) {
     return res.status(403).json({ error: 'Access denied to this invoice.' });
   }
 
   const appt = payment.appointment_id
-    ? sqlite.prepare('SELECT * FROM appointments WHERE id = ?').get(payment.appointment_id)
+    ? await db.get('SELECT * FROM appointments WHERE id = ?', payment.appointment_id)
     : null;
   const cmp = !appt && payment.appointment_id
-    ? sqlite.prepare('SELECT * FROM complaints WHERE id = ?').get(payment.appointment_id)
+    ? await db.get('SELECT * FROM complaints WHERE id = ?', payment.appointment_id)
     : null;
   const amountInr = (payment.amount_paise / 100).toFixed(2);
 
@@ -59,6 +59,6 @@ router.get('/:id/invoice', requireAuth, (req, res) => {
 
   res.setHeader('Content-Disposition', `attachment; filename="${payment.invoice_number}.txt"`);
   res.type('text/plain').send(invoiceText);
-});
+}));
 
 export default router;

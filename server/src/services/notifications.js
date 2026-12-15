@@ -1,4 +1,4 @@
-import { sqlite } from '../db/database.js';
+import { db } from '../db/database.js';
 
 let ioInstance = null;
 
@@ -10,7 +10,7 @@ export function getIO() {
   return ioInstance;
 }
 
-export function createNotification(userId, type, title, body, linkTab = 'contacts') {
+export async function createNotification(userId, type, title, body, linkTab = 'contacts') {
   if (!userId) return null;
   const notif = {
     id: `notif_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
@@ -22,10 +22,11 @@ export function createNotification(userId, type, title, body, linkTab = 'contact
     is_read: 0,
     created_at: new Date().toISOString()
   };
-  sqlite.prepare(`
-    INSERT INTO notifications (id, user_id, type, title, body, link_tab, is_read, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(notif.id, notif.user_id, notif.type, notif.title, notif.body, notif.link_tab, 0, notif.created_at);
+  await db.run(
+    `INSERT INTO notifications (id, user_id, type, title, body, link_tab, is_read, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    notif.id, notif.user_id, notif.type, notif.title, notif.body, notif.link_tab, 0, notif.created_at
+  );
 
   if (ioInstance) {
     ioInstance.to(`user:${userId}`).emit('notification:new', { ...notif, is_read: false });

@@ -1,17 +1,17 @@
 import { Router } from 'express';
-import { sqlite } from '../db/database.js';
-import { requireAuth } from '../middleware/auth.middleware.js';
+import { db } from '../db/database.js';
+import { requireAuth, asyncHandler } from '../middleware/auth.middleware.js';
 import { canUserAccessCase } from '../utils/permissions.js';
 import { generateLegalAnalysis, runLegalChatbotQuery } from '../services/ai.js';
 import { getIO } from '../services/notifications.js';
 
 const router = Router();
 
-function canLawyerAccessSession(user, session) {
+async function canLawyerAccessSession(user, session) {
   if (!user || user.role !== 'lawyer' || !session) return false;
   if (session.case_id) {
-    const caseRow = sqlite.prepare('SELECT * FROM cases WHERE id = ?').get(session.case_id);
-    if (caseRow && !canUserAccessCase(user, caseRow)) {
+    const caseRow = await db.get('SELECT * FROM cases WHERE id = ?', session.case_id);
+    if (caseRow && !(await canUserAccessCase(user, caseRow))) {
       return false;
     }
   }
@@ -27,22 +27,20 @@ function canLawyerAccessSession(user, session) {
   return false;
 }
 
-function hydrateSession(session) {
-  const msgs = sqlite
-    .prepare(`SELECT * FROM ai_research_messages WHERE session_id = ? ORDER BY created_at ASC`)
-    .all(session.id)
-    .map((m) => ({
-      ...m,
-      detected_actions: JSON.parse(m.detected_actions_json || '[]')
-    }));
+async function hydrateSession(session) {
+  const rawMsgs = await db.all(`SELECT * FROM ai_research_messages WHERE session_id = ? ORDER BY created_at ASC`, session.id);
+  const msgs = rawMsgs.map((m) => ({
+    ...m,
+    detected_actions: JSON.parse(m.detected_actions_json || '[]')
+  }));
   const linkedCase = session.case_id
-    ? sqlite.prepare(`SELECT id, title, category, status FROM cases WHERE id = ?`).get(session.case_id)
+    ? await db.get(`SELECT id, title, category, status FROM cases WHERE id = ?`, session.case_id)
     : null;
   return { ...session, linked_case: linkedCase, messages: msgs };
 }
 
 // Legacy quick case analyzer used inside CasesWorkspace
-router.post('/analyze', requireAuth, async (req, res) => {
+router.post('/analyze', requireAuth, asyncHandler(async (req, res) => {
   const user = req.user;
   const { case_id, question } = req.body;
   if (!question || !String(question).trim()) {
@@ -52,14 +50,14 @@ router.post('/analyze', requireAuth, async (req, res) => {
   let caseData = null;
   let docs = [];
   if (case_id) {
-    const row = sqlite.prepare('SELECT * FROM cases WHERE id = ?').get(case_id);
+    const row = await db.get('SELECT * FROM cases WHERE id = ?', case_id);
     if (!row) return res.status(404).json({ error: 'Case not found' });
-    if (!canUserAccessCase(user, row)) {
+    if (!(await canUserAccessCase(user, row))) {
       return res.status(403).json({ error: 'Access denied to this case.' });
     }
-    const events = sqlite.prepare('SELECT * FROM case_events WHERE case_id = ? ORDER BY timestamp DESC').all(row.id);
+    const events = await db.all('SELECT * FROM case_events WHERE case_id = ? ORDER BY timestamp DESC', row.id);
     caseData = { ...row, events };
-    docs = sqlite.prepare('SELECT id, title FROM documents WHERE case_id = ?').all(row.id);
+    docs = await db.all('SELECT id, title FROM documents WHERE case_id = ?', row.id);
   }
 
   const result = await generateLegalAnalysis({
@@ -70,25 +68,28 @@ router.post('/analyze', requireAuth, async (req, res) => {
   });
 
   res.json({ success: true, ...result });
-});
+}));
 
 // List AI Research Sessions (Lawyers & Law Firms only)
-router.get('/sessions', requireAuth, (req, res) => {
+router.get('/sessions', requireAuth, asyncHandler(async (req, res) => {
   const user = req.user;
   if (user.role !== 'lawyer') {
     return res.status(403).json({ error: 'LegalBot AI Research Workbench is exclusively for advocates and law firms.' });
   }
 
-  const rows = sqlite
-    .prepare(`SELECT * FROM ai_research_sessions ORDER BY updated_at DESC`)
-    .all()
-    .filter((s) => canLawyerAccessSession(user, s));
+  const rows = await db.all(`SELECT * FROM ai_research_sessions ORDER BY updated_at DESC`);
+  const sessions = [];
+  for (const s of rows) {
+    if (await canLawyerAccessSession(user, s)) {
+      sessions.push(await hydrateSession(s));
+    }
+  }
 
-  res.json({ sessions: rows.map(hydrateSession) });
-});
+  res.json({ sessions });
+}));
 
 // Create a new AI Research Session (optionally linked to a firm or case)
-router.post('/sessions', requireAuth, (req, res) => {
+router.post('/sessions', requireAuth, asyncHandler(async (req, res) => {
   const user = req.user;
   if (user.role !== 'lawyer') {
     return res.status(403).json({ error: 'Only advocates and law firms can create legal research sessions.' });
@@ -96,8 +97,8 @@ router.post('/sessions', requireAuth, (req, res) => {
 
   const { title, case_id, scope } = req.body;
   if (case_id) {
-    const caseRow = sqlite.prepare('SELECT * FROM cases WHERE id = ?').get(case_id);
-    if (!caseRow || !canUserAccessCase(user, caseRow)) {
+    const caseRow = await db.get('SELECT * FROM cases WHERE id = ?', case_id);
+    if (!caseRow || !(await canUserAccessCase(user, caseRow))) {
       return res.status(403).json({ error: 'Access denied to linked case matter.' });
     }
   }
@@ -106,10 +107,9 @@ router.post('/sessions', requireAuth, (req, res) => {
   const now = new Date().toISOString();
   const sessId = `ai_sess_${Date.now()}`;
 
-  sqlite.prepare(`
-    INSERT INTO ai_research_sessions (id, lawyer_id, lawyer_name, firm_id, case_id, title, scope, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
+  await db.run(
+    `INSERT INTO ai_research_sessions (id, lawyer_id, lawyer_name, firm_id, case_id, title, scope, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     sessId,
     user.id,
     user.name,
@@ -121,32 +121,32 @@ router.post('/sessions', requireAuth, (req, res) => {
     now
   );
 
-  const created = sqlite.prepare(`SELECT * FROM ai_research_sessions WHERE id = ?`).get(sessId);
+  const created = await db.get(`SELECT * FROM ai_research_sessions WHERE id = ?`, sessId);
   const io = getIO();
   if (io && finalScope === 'firm' && user.firm_id) {
     io.to(`firm:${user.firm_id}`).emit('ai_research:updated', { sessionId: sessId });
   }
-  res.status(201).json({ success: true, session: hydrateSession(created) });
-});
+  res.status(201).json({ success: true, session: await hydrateSession(created) });
+}));
 
 // Query LegalBot inside a Research Session (supports Chat Query or Notice Drafter payload)
-router.post('/sessions/:id/query', requireAuth, async (req, res) => {
+router.post('/sessions/:id/query', requireAuth, asyncHandler(async (req, res) => {
   const user = req.user;
   if (user.role !== 'lawyer') {
     return res.status(403).json({ error: 'LegalBot Research Service is restricted to verified advocates & law firms.' });
   }
 
-  const session = sqlite.prepare(`SELECT * FROM ai_research_sessions WHERE id = ?`).get(req.params.id);
+  const session = await db.get(`SELECT * FROM ai_research_sessions WHERE id = ?`, req.params.id);
   if (!session) return res.status(404).json({ error: 'Research session not found.' });
-  if (!canLawyerAccessSession(user, session)) {
+  if (!(await canLawyerAccessSession(user, session))) {
     return res.status(403).json({ error: 'Access denied to this research session.' });
   }
 
   const { query, preferred_provider, notice_payload, case_id, scope } = req.body;
   const effectiveCaseId = case_id !== undefined ? case_id : session.case_id;
   if (effectiveCaseId) {
-    const cCheck = sqlite.prepare('SELECT * FROM cases WHERE id = ?').get(effectiveCaseId);
-    if (!cCheck || !canUserAccessCase(user, cCheck)) {
+    const cCheck = await db.get('SELECT * FROM cases WHERE id = ?', effectiveCaseId);
+    if (!cCheck || !(await canUserAccessCase(user, cCheck))) {
       return res.status(403).json({ error: 'Access denied to linked case matter.' });
     }
   }
@@ -158,17 +158,15 @@ router.post('/sessions/:id/query', requireAuth, async (req, res) => {
   let caseData = null;
   let docs = [];
   if (effectiveCaseId) {
-    const row = sqlite.prepare('SELECT * FROM cases WHERE id = ?').get(effectiveCaseId);
+    const row = await db.get('SELECT * FROM cases WHERE id = ?', effectiveCaseId);
     if (row) {
-      const events = sqlite.prepare('SELECT * FROM case_events WHERE case_id = ? ORDER BY timestamp DESC').all(row.id);
+      const events = await db.all('SELECT * FROM case_events WHERE case_id = ? ORDER BY timestamp DESC', row.id);
       caseData = { ...row, events };
-      docs = sqlite.prepare('SELECT id, title FROM documents WHERE case_id = ?').all(row.id);
+      docs = await db.all('SELECT id, title FROM documents WHERE case_id = ?', row.id);
     }
   }
 
-  const history = sqlite
-    .prepare(`SELECT * FROM ai_research_messages WHERE session_id = ? ORDER BY created_at ASC`)
-    .all(session.id);
+  const history = await db.all(`SELECT * FROM ai_research_messages WHERE session_id = ? ORDER BY created_at ASC`, session.id);
 
   const userDisplayPrompt = notice_payload
     ? `[Notice Drafter] ${notice_payload.noticeType}\nSender: ${notice_payload.senderName || '-'} | Recipient: ${notice_payload.recipientName || '-'}\nFacts: ${notice_payload.facts || '-'}`
@@ -176,10 +174,11 @@ router.post('/sessions/:id/query', requireAuth, async (req, res) => {
 
   const nowUser = new Date().toISOString();
   const userMsgId = `ai_m_${Date.now()}_u`;
-  sqlite.prepare(`
-    INSERT INTO ai_research_messages (id, session_id, sender_role, sender_name, content, statute_citation, provider, detected_actions_json, created_at)
-    VALUES (?, ?, 'user', ?, ?, NULL, NULL, '[]', ?)
-  `).run(userMsgId, session.id, user.name, userDisplayPrompt, nowUser);
+  await db.run(
+    `INSERT INTO ai_research_messages (id, session_id, sender_role, sender_name, content, statute_citation, provider, detected_actions_json, created_at)
+     VALUES (?, ?, 'user', ?, ?, NULL, NULL, '[]', ?)`,
+    userMsgId, session.id, user.name, userDisplayPrompt, nowUser
+  );
 
   const aiOut = await runLegalChatbotQuery({
     query: userDisplayPrompt,
@@ -194,10 +193,9 @@ router.post('/sessions/:id/query', requireAuth, async (req, res) => {
 
   const nowBot = new Date(Date.now() + 1).toISOString();
   const botMsgId = `ai_m_${Date.now()}_a`;
-  sqlite.prepare(`
-    INSERT INTO ai_research_messages (id, session_id, sender_role, sender_name, content, statute_citation, provider, detected_actions_json, created_at)
-    VALUES (?, ?, 'assistant', 'LegalBot Research AI', ?, ?, ?, ?, ?)
-  `).run(
+  await db.run(
+    `INSERT INTO ai_research_messages (id, session_id, sender_role, sender_name, content, statute_citation, provider, detected_actions_json, created_at)
+     VALUES (?, ?, 'assistant', 'LegalBot Research AI', ?, ?, ?, ?, ?)`,
     botMsgId,
     session.id,
     aiOut.analysis,
@@ -219,13 +217,13 @@ router.post('/sessions/:id/query', requireAuth, async (req, res) => {
       ? 'private'
       : session.scope;
 
-  sqlite.prepare(`
-    UPDATE ai_research_sessions SET case_id = ?, title = ?, scope = ?, updated_at = ? WHERE id = ?
-  `).run(effectiveCaseId || null, nextTitle, nextScope, nowBot, session.id);
-
-  const updatedSession = hydrateSession(
-    sqlite.prepare(`SELECT * FROM ai_research_sessions WHERE id = ?`).get(session.id)
+  await db.run(
+    `UPDATE ai_research_sessions SET case_id = ?, title = ?, scope = ?, updated_at = ? WHERE id = ?`,
+    effectiveCaseId || null, nextTitle, nextScope, nowBot, session.id
   );
+
+  const updatedRow = await db.get(`SELECT * FROM ai_research_sessions WHERE id = ?`, session.id);
+  const updatedSession = await hydrateSession(updatedRow);
 
   const io = getIO();
   if (io && nextScope === 'firm' && user.firm_id) {
@@ -233,10 +231,10 @@ router.post('/sessions/:id/query', requireAuth, async (req, res) => {
   }
 
   res.json({ success: true, session: updatedSession, latest: aiOut });
-});
+}));
 
 // Save an AI Research answer straight into a Case Matter's Counsel Notes
-router.post('/sessions/:id/save-note', requireAuth, (req, res) => {
+router.post('/sessions/:id/save-note', requireAuth, asyncHandler(async (req, res) => {
   const user = req.user;
   if (user.role !== 'lawyer') {
     return res.status(403).json({ error: 'Only advocates can save counsel notes.' });
@@ -247,17 +245,16 @@ router.post('/sessions/:id/save-note', requireAuth, (req, res) => {
     return res.status(400).json({ error: 'Target Case Matter and research note content are required.' });
   }
 
-  const caseRow = sqlite.prepare('SELECT * FROM cases WHERE id = ?').get(case_id);
-  if (!caseRow || !canUserAccessCase(user, caseRow)) {
+  const caseRow = await db.get('SELECT * FROM cases WHERE id = ?', case_id);
+  if (!caseRow || !(await canUserAccessCase(user, caseRow))) {
     return res.status(403).json({ error: 'Access denied to target case.' });
   }
 
   const now = new Date().toISOString();
   const evId = `ev_${Date.now()}`;
-  sqlite.prepare(`
-    INSERT INTO case_events (id, case_id, actor, event_type, action, details, is_internal, timestamp)
-    VALUES (?, ?, ?, 'internal_note', ?, ?, ?, ?)
-  `).run(
+  await db.run(
+    `INSERT INTO case_events (id, case_id, actor, event_type, action, details, is_internal, timestamp)
+     VALUES (?, ?, ?, 'internal_note', ?, ?, ?, ?)`,
     evId,
     caseRow.id,
     user.firm_role ? `${user.name} (${user.firm_role})` : user.name,
@@ -270,17 +267,17 @@ router.post('/sessions/:id/save-note', requireAuth, (req, res) => {
   const io = getIO();
   if (io && caseRow.firm_id) io.to(`firm:${caseRow.firm_id}`).emit('firm:updated', { caseId: caseRow.id });
   res.status(201).json({ success: true, event_id: evId });
-});
+}));
 
-router.delete('/sessions/:id', requireAuth, (req, res) => {
+router.delete('/sessions/:id', requireAuth, asyncHandler(async (req, res) => {
   const user = req.user;
-  const session = sqlite.prepare(`SELECT * FROM ai_research_sessions WHERE id = ?`).get(req.params.id);
+  const session = await db.get(`SELECT * FROM ai_research_sessions WHERE id = ?`, req.params.id);
   if (!session) return res.status(404).json({ error: 'Research session not found.' });
   if (session.lawyer_id !== user.id) {
     return res.status(403).json({ error: 'Only the session creator can delete this thread.' });
   }
-  sqlite.prepare(`DELETE FROM ai_research_sessions WHERE id = ?`).run(session.id);
+  await db.run(`DELETE FROM ai_research_sessions WHERE id = ?`, session.id);
   res.json({ success: true });
-});
+}));
 
 export default router;
