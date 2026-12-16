@@ -102,7 +102,18 @@ export async function hasAppointmentConnection(userAId, userBId) {
 
 export async function canUserAccessCase(user, caseRow) {
   if (!user || !caseRow || user.role === 'admin') return false;
-  if (user.role === 'customer') return caseRow.customer_id === user.id;
+  if (user.role === 'customer') {
+    if (caseRow.customer_id === user.id) return true;
+    if (
+      caseRow.is_external_client &&
+      caseRow.client_email &&
+      user.email &&
+      String(caseRow.client_email).trim().toLowerCase() === String(user.email).trim().toLowerCase()
+    ) {
+      return true;
+    }
+    return false;
+  }
   if (user.role === 'lawyer') {
     if (caseRow.is_walled) {
       if (caseRow.lawyer_id === user.id) return true;

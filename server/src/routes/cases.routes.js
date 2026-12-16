@@ -43,8 +43,12 @@ router.get('/', requireAuth, asyncHandler(async (req, res) => {
   let rows = [];
   if (user.role === 'customer') {
     rows = await db.all(
-      `SELECT * FROM cases WHERE customer_id = ? AND deleted_at IS NULL AND ${archivedClause} ORDER BY created_at DESC`,
-      user.id
+      `SELECT * FROM cases
+       WHERE (customer_id = ? OR (is_external_client = 1 AND client_email != '' AND LOWER(client_email) = LOWER(?)))
+         AND deleted_at IS NULL AND ${archivedClause}
+       ORDER BY created_at DESC`,
+      user.id,
+      (user.email || '').trim()
     );
   } else if (user.role === 'lawyer') {
     const rawRows = (user.practice_type === 'firm' && user.firm_id)
@@ -114,9 +118,20 @@ router.post('/', requireAuth, asyncHandler(async (req, res) => {
       if (!customer_name?.trim()) {
         return res.status(400).json({ error: 'Client name is required for an unregistered/walk-in client.' });
       }
-      externalFlag = 1;
-      custId = `ext_${Date.now()}`;
-      custName = customer_name.trim();
+      // If email belongs to an existing registered client, auto-link so they can track progress immediately
+      const normalizedEmail = (client_email || '').trim().toLowerCase();
+      const matchedUser = normalizedEmail
+        ? await db.get(`SELECT id, name FROM users WHERE role = 'customer' AND LOWER(email) = ?`, normalizedEmail)
+        : null;
+      if (matchedUser) {
+        externalFlag = 0;
+        custId = matchedUser.id;
+        custName = customer_name.trim() || matchedUser.name;
+      } else {
+        externalFlag = 1;
+        custId = `ext_${Date.now()}`;
+        custName = customer_name.trim();
+      }
     } else if (!customer_id) {
       const firstClient = user.firm_id
         ? await db.get('SELECT DISTINCT customer_id, customer_name FROM appointments WHERE lawyer_id = ? OR firm_id = ? LIMIT 1', user.id, user.firm_id)
@@ -298,7 +313,17 @@ router.patch('/:id', requireAuth, asyncHandler(async (req, res) => {
   await logAudit(req.user, 'case.updated', 'case', existing.id, `Updated case status=${nextStatus}, archived=${Boolean(nextArchived)}`, existing.firm_id);
 
   const io = getIO();
-  if (io && existing.firm_id) io.to(`firm:${existing.firm_id}`).emit('firm:updated', { caseId: existing.id });
+  if (io) {
+    if (existing.firm_id) io.to(`firm:${existing.firm_id}`).emit('firm:updated', { caseId: existing.id });
+    if (existing.customer_id && !String(existing.customer_id).startsWith('ext_')) {
+      io.to(`user:${existing.customer_id}`).emit('firm:updated', { caseId: existing.id });
+    }
+    if (existing.client_email) {
+      const matchedCust = await db.get(`SELECT id FROM users WHERE role = 'customer' AND LOWER(email) = LOWER(?)`, existing.client_email.trim());
+      if (matchedCust?.id) io.to(`user:${matchedCust.id}`).emit('firm:updated', { caseId: existing.id });
+    }
+    if (existing.lawyer_id) io.to(`user:${existing.lawyer_id}`).emit('firm:updated', { caseId: existing.id });
+  }
   const updated = await db.get('SELECT * FROM cases WHERE id = ?', existing.id);
   res.json({ success: true, case: await hydrateCase(updated, req.user) });
 }));
