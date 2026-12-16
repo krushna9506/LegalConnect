@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { db } from '../db/database.js';
 import { requireAuth, asyncHandler } from '../middleware/auth.middleware.js';
 import { formatLawyerProfile } from '../utils/permissions.js';
-import { createNotification } from '../services/notifications.js';
+import { createNotification, getIO } from '../services/notifications.js';
 import { logAudit } from '../services/audit.js';
 
 const router = Router();
@@ -51,6 +51,17 @@ router.patch('/users/:id', requireAuth, asyncHandler(async (req, res) => {
   const nextFirmRole = firm_role !== undefined ? firm_role : target.firm_role;
 
   await db.run('UPDATE users SET status = ?, role = ?, firm_role = ? WHERE id = ?', nextStatus, nextRole, nextFirmRole, target.id);
+  // Keep lawyer_profiles & verifications in sync when Admin activates/suspends a lawyer via Users tab
+  if (nextRole === 'lawyer') {
+    if (nextStatus === 'active') {
+      await db.run(`UPDATE lawyer_profiles SET verification_status = 'approved' WHERE user_id = ?`, target.id);
+      await db.run(`UPDATE verifications SET status = 'approved', reviewed_at = ?, reviewed_by = ? WHERE lawyer_id = ? AND status = 'under_review'`, new Date().toISOString(), req.user.id, target.id);
+    } else if (nextStatus === 'suspended') {
+      await db.run(`UPDATE lawyer_profiles SET verification_status = 'rejected' WHERE user_id = ?`, target.id);
+    }
+  }
+  const io = getIO();
+  if (io && nextRole === 'lawyer') io.emit('lawyers:updated', { lawyerId: target.id });
   await logAudit(req.user, 'admin.user_updated', 'user', target.id, `Set status=${nextStatus}, role=${nextRole}`, target.firm_id);
   const updated = await db.get(
     `SELECT id, name, email, phone, role, status, practice_type, firm_id, firm_name, firm_role, created_at FROM users WHERE id = ?`,
@@ -93,6 +104,8 @@ router.post('/verifications/:id/decision', requireAuth, asyncHandler(async (req,
   if (decision === 'approved') {
     await db.run(`UPDATE users SET status = 'active' WHERE id = ?`, verif.lawyer_id);
   }
+  const io = getIO();
+  if (io) io.emit('lawyers:updated', { lawyerId: verif.lawyer_id, decision });
 
   await logAudit(req.user, `verification.${decision}`, 'verification', verif.id, reason || `Decision on ${verif.lawyer_name}`);
 

@@ -63,8 +63,18 @@ export const App: React.FC = () => {
     setForumComplaints,
     setAiSessions,
     setConnectedClients,
+    setLawyers,
     setActiveCall
   });
+
+  // Always refresh verified lawyers/firms whenever a client opens the Find a Lawyer tab
+  useEffect(() => {
+    if (currentUser?.role === 'customer' && currentTab === 'contacts') {
+      api.getLawyers().then((res) => {
+        if (res.lawyers) setLawyers(res.lawyers);
+      });
+    }
+  }, [currentUser?.role, currentTab]);
 
   const loadAllData = useCallback(async (userOverride?: User) => {
     const activeUser = userOverride || currentUser;

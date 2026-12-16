@@ -18,6 +18,7 @@ interface UseSocketOptions {
   setForumComplaints: React.Dispatch<React.SetStateAction<ForumComplaintItem[]>>;
   setAiSessions: React.Dispatch<React.SetStateAction<AiResearchSession[]>>;
   setConnectedClients: React.Dispatch<React.SetStateAction<Array<{ id: string; name: string; email: string; phone?: string }>>>;
+  setLawyers?: React.Dispatch<React.SetStateAction<any[]>>;
   setActiveCall: React.Dispatch<React.SetStateAction<ActiveCallSession | null>>;
 }
 
@@ -33,6 +34,7 @@ export function useSocket({
   setForumComplaints,
   setAiSessions,
   setConnectedClients,
+  setLawyers,
   setActiveCall
 }: UseSocketOptions) {
   const socketRef = useRef<Socket | null>(null);
@@ -117,6 +119,14 @@ export function useSocket({
       }
     });
 
+    socket.on('lawyers:updated', () => {
+      if (setLawyers && currentUser.role !== 'lawyer') {
+        api.getLawyers().then((res) => {
+          if (res.lawyers) setLawyers(res.lawyers);
+        });
+      }
+    });
+
     socket.on('call:incoming', ({ roomId, callerId, callerName, callType }) => {
       setActiveCall({
         roomId,
@@ -150,7 +160,7 @@ export function useSocket({
       socket.disconnect();
       socketRef.current = null;
     };
-  }, [currentUser, setConversations, setNotifications, setTasks, setCases, setDocuments, setAppointments, setComplaints, setForumComplaints, setAiSessions, setConnectedClients, setActiveCall]);
+  }, [currentUser, setConversations, setNotifications, setTasks, setCases, setDocuments, setAppointments, setComplaints, setForumComplaints, setAiSessions, setConnectedClients, setLawyers, setActiveCall]);
 
   return socketRef;
 }

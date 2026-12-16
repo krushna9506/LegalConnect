@@ -7,7 +7,14 @@ const router = Router();
 
 router.get('/', asyncHandler(async (req, res) => {
   const { query, specialization, location, max_fee, sort, practice_type } = req.query;
-  const rows = await db.all(`SELECT * FROM lawyer_profiles WHERE verification_status = 'approved'`);
+  const rows = await db.all(
+    `SELECT lp.*
+     FROM lawyer_profiles lp
+     JOIN users u ON u.id = lp.user_id
+     WHERE u.role = 'lawyer'
+       AND u.status = 'active'
+       AND lp.verification_status != 'rejected'`
+  );
   let lawyers = rows.map((p) => formatLawyerProfile(p, false));
 
   if (query) {
