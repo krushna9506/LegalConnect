@@ -61,6 +61,7 @@ router.post('/', requireAuth, asyncHandler(async (req, res) => {
     lawyer.firm_name || null,
     reqDate,
     'Pending Lawyer Review',
+    'Consultancy Request',
     (matter_title || 'Legal Consultancy Request').trim(),
     String(matter_summary).trim(),
     lawyer.fee_paise,
